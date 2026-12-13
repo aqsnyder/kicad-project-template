@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Library 3D models in the fab package.** `kicad-fab.toml` sets `library_dir = "../lib"` and
+  `library_model_paths = ["3d_models"]`, and the pinned kicad-fab-package is 0.1.1, which takes a library from a
+  folder of the repository (before: submodules only). The package's STEP now has every library part, and
+  kicad-fab-export no longer fails "STEP: every placed part with a model entry gets a model" on boards with `hw/lib`
+  parts. 0.1.1 also measures round outlines correctly ("STEP: origin = XYRS corner" failed on them). `update-repo`
+  leaves `kicad-fab.toml` and `hw/requirements-tools.txt` alone, so an existing repository adds the two lines and the
+  new pin by hand.
 - **Fix: fab packages on tags.** The `hardware` workflow's boards job runs as root, but the checkout belongs to the
   runner user, so git refused it ("dubious ownership") and kicad-macrofab-bom and kicad-fab-export failed on every
   tag. The job now adds the checkout to git's `safe.directory`. The self-test runs both tools in its own checkout to
