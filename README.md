@@ -203,7 +203,7 @@ kicad-cli sch export pdf --theme Altium_Theme -o main-board.pdf hw/main-board/ma
 theme it cannot find: it plots in KiCad's default colours. On a CI machine, install the theme first with
 `python3 hw/theme.py install --create`, which also makes the settings folder when KiCad has not run there yet.
 
-kicad-fab-package 0.1.0 always plots its schematic PDF in KiCad's built-in default theme. That PDF shows the net
+kicad-fab-package 0.1.1 always plots its schematic PDF in KiCad's built-in default theme. That PDF shows the net
 class colours, which come from the project, but not the theme.
 
 ### Net classes
@@ -440,20 +440,12 @@ re-saved in the current KiCad.
 
 ## Known gaps
 
-All five are in kicad-fab-package 0.1.0. The self-test shows the drawing sheet and the empty board; the others need
-a board with library parts, a round outline or an assembly order.
+All three are in kicad-fab-package 0.1.1. The self-test shows the drawing sheet and the empty board; the last needs
+an assembly order.
 
 - **Drawing sheet in the fab package.** The tool's project copy takes `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`,
   `.kicad_dru` and the library tables, not `.kicad_wks`. The package's schematic PDF therefore uses KiCad's default
   title block (the text variables still fill it in).
-- **Library 3D models fail the package.** The tool adds a library only when it is a git submodule inside the board
-  folder (`library_dir`). `hw/lib` is a plain folder beside the boards, so the package's STEP has no bodies for
-  library parts. Once a board has a placed part whose model is in `hw/lib`, kicad-fab-export fails its error-level
-  check "STEP: every placed part with a model entry gets a model": it still writes the package but exits 1, so the
-  `hardware` workflow's fab package step fails on every hardware tag (the other boards still package, and the
-  upload still runs). The Gerbers, drills, BOM and placement files themselves are not affected.
-- **A round outline fails a check.** A board outline drawn as one `gr_circle` on Edge.Cuts fails "STEP: origin =
-  XYRS corner". Draw the circle as four quarter arcs instead.
 - **An empty board fails one check** ("XYRS vs KiCad pos: same frame on the 0 parts ..."). It passes once the board
   has a placed part. The self-test allows exactly this failure on the starter board.
 - **No JLCPCB or PCBWay assembly files.** The tool writes MacroFab's BOM and placement formats only. JLCPCB's BOM

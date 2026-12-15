@@ -179,13 +179,13 @@ jobs:
             | tee "$OUT/macrofab-bom.log" || rc=1
           kicad-fab-export HEAD --project-dir hw/demo-board --out "$OUT/fab" 2>&1 \
             | tee "$OUT/fab-export.log" || true
-          # The starter board has no parts. kicad-fab-package 0.1.0 fails one check that needs at least one
+          # The starter board has no parts. kicad-fab-package 0.1.1 fails one check that needs at least one
           # placed part ("... on the 0 parts whose origin is the pad centre"); any other FAIL fails this step.
           grep -q '^RESULT: ' "$OUT/fab-export.log" || rc=1
           if grep -E '^\s+FAIL ' "$OUT/fab-export.log" | grep -v 'on the 0 parts whose origin is the pad centre'; then
             rc=1
           fi
-          # kicad-fab-package 0.1.0 does not copy .kicad_wks files into its project copy, so its schematic PDF
+          # kicad-fab-package 0.1.1 does not copy .kicad_wks files into its project copy, so its schematic PDF
           # falls back to KiCad's default drawing sheet. Report it until the tool carries the sheet.
           # KiCad's default sheet prints "Id: 1/4" in its own font; drawing-sheet.kicad_wks has no such field.
           if pdftotext "$OUT/fab/docs/demo-board_v0.1_schematic.pdf" - | grep -Eq 'Id: [0-9]+/[0-9]+'; then

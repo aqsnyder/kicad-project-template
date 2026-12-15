@@ -11,6 +11,11 @@
 # Output names, e.g. main-board_v0.1. {project} is the board folder, {revision} its REVISION text variable.
 name_template = "{project}_v{revision}"
 
+# The part library is hw/lib, beside every board folder: its 3-D models go into the fab package's STEP
+# (kicad-fab-package 0.1.1 or later).
+library_dir = "../lib"
+library_model_paths = ["3d_models"]
+
 # Fiducials FID1.. and mounting holes H1.. (or footprints from these libraries) get no BOM or XYRS row.
 non_part_refs = '^(FID|H)\d+$'
 non_part_libs = ["Fiducial", "MountingHole"]
