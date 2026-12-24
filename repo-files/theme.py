@@ -6,7 +6,7 @@ usage:
   python3 hw/theme.py install [THEME...] [--force] [--create]
 
 KiCad reads colour themes from the user's settings folder only, never from a project, so a theme kept in the
-repository (hw/themes/<name>.json) has to be copied there once per machine and per KiCad version:
+repository (hw/themes/<name>.json) has to be copied there once per machine and per KiCad version. For KiCad 10:
 
   Windows  %APPDATA%\\kicad\\10.0\\colors
   Linux    ~/.config/kicad/10.0/colors      ($XDG_CONFIG_HOME/kicad/10.0/colors when that is set)
@@ -23,19 +23,24 @@ PCB Editor > Colors. kicad-cli takes a theme by name on its export commands:
   kicad-cli sch export pdf --theme Altium_Theme -o board.pdf hw/<board>/<board>.kicad_sch
 kicad-cli does not complain about a theme it cannot find: it plots with KiCad's default colours instead.
 
---kicad-version picks another settings version (default 10.0). KICAD_CONFIG_HOME replaces the folder that holds the
-version folder, as it does in KiCad itself. --config-dir names the folder that holds "colors" directly, for a
-Flatpak or portable KiCad. Standard library only; Python 3.9 or newer.
+The version is the one kicad-cli reports: KICAD_CLI, the one on the PATH or the newest installed. Without a kicad-cli
+it is the newest version that has a settings folder here. --kicad-version picks another one, such as 9.0 or 11.0.
+KICAD_CONFIG_HOME replaces the folder that holds the version folder, as it does in KiCad itself. --config-dir names
+the folder that holds "colors" directly, for a Flatpak or portable KiCad. Standard library and fab.py beside this
+file; Python 3.9 or newer.
 """
 import argparse
 import glob
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KICAD_VERSION = '10.0'
+sys.path.insert(0, HERE)
+import fab  # noqa: E402
 
 
 class ThemeError(Exception):
@@ -70,10 +75,8 @@ def load_themes(d):
     return {os.path.basename(p)[:-len('.json')]: (p, read_theme(p)) for p in paths}
 
 
-def settings_dir(version, config_dir=None):
-    """The KiCad settings folder for this version: the one that holds colors/."""
-    if config_dir:
-        return os.path.abspath(config_dir)
+def settings_base():
+    """The folder that holds KiCad's settings folders, one per version."""
     env = os.environ.get('KICAD_CONFIG_HOME')
     if env:
         base = env
@@ -87,7 +90,29 @@ def settings_dir(version, config_dir=None):
     else:
         base = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config'),
                             'kicad')
-    return os.path.join(os.path.abspath(base), version)
+    return os.path.abspath(base)
+
+
+def kicad_version():
+    """The settings version of the KiCad on this machine: kicad-cli's, else the newest settings folder's, else
+    10.0."""
+    try:
+        out = subprocess.run([fab.kicad_cli(), 'version'], capture_output=True, text=True).stdout
+        m = re.match(r'\s*(\d+\.\d+)', out)
+        if m:
+            return m.group(1)
+    except (fab.FabError, OSError):
+        pass
+    base = settings_base()
+    have = [d for d in os.listdir(base) if re.match(r'\d+\.\d+$', d)] if os.path.isdir(base) else []
+    return max(have, key=lambda d: [int(n) for n in d.split('.')]) if have else '10.0'
+
+
+def settings_dir(a):
+    """The KiCad settings folder to use: the one that holds colors/."""
+    if a.config_dir:
+        return os.path.abspath(a.config_dir)
+    return os.path.join(settings_base(), a.kicad_version or kicad_version())
 
 
 def flatten(data, prefix=''):
@@ -103,7 +128,7 @@ def flatten(data, prefix=''):
 def differences(ours, theirs):
     """Keys of our theme that the installed file lacks or has with another value. KiCad adds keys of its own when
     it saves a theme, and lengthens the colour lists, so extra keys and list entries in the installed file do not
-    count."""
+    count. Nor does the version of the theme's format, which KiCad 11 raises when it first reads the theme."""
     a, b = flatten(ours), flatten(theirs)
 
     def same(x, y):
@@ -111,7 +136,7 @@ def differences(ours, theirs):
             return y[:len(x)] == x
         return x == y
 
-    return sorted(k for k in a if k not in b or not same(a[k], b[k]))
+    return sorted(k for k in a if k != 'meta.version' and (k not in b or not same(a[k], b[k])))
 
 
 def state(name, data, colors):
@@ -139,7 +164,7 @@ def some(keys, n=4):
 def cmd_list(a):
     d = themes_dir(a.themes)
     themes = load_themes(d)
-    colors = os.path.join(settings_dir(a.kicad_version, a.config_dir), 'colors')
+    colors = os.path.join(settings_dir(a), 'colors')
     print('Themes in %s; KiCad reads them from %s:' % (shown(d), colors))
     for name, (path, data) in themes.items():
         st, diffs = state(name, data, colors)
@@ -159,14 +184,14 @@ def cmd_install(a):
     unknown = [n for n in a.names if n not in themes]
     if unknown:
         raise ThemeError('no theme %s in %s; choose from %s' % (', '.join(unknown), d, ', '.join(themes)))
-    settings = settings_dir(a.kicad_version, a.config_dir)
+    settings = settings_dir(a)
     colors = os.path.join(settings, 'colors')
     if not os.path.isdir(settings):
         if not a.create:
             raise ThemeError(
-                'KiCad %s has no settings folder here yet (%s). Open KiCad %s once so it can set itself up, then run '
-                'this again. Other KiCad version: --kicad-version. Flatpak or portable KiCad: --config-dir. On a CI '
-                'machine: --create makes the folder' % (a.kicad_version, settings, a.kicad_version))
+                'KiCad has no settings folder %s yet. Open that KiCad once so it can set itself up, then run this '
+                'again. Other KiCad version: --kicad-version. Flatpak or portable KiCad: --config-dir. On a CI '
+                'machine: --create makes the folder' % settings)
         os.makedirs(settings)
         print('made %s' % settings)
     os.makedirs(colors, exist_ok=True)
@@ -199,8 +224,8 @@ def cmd_install(a):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--themes', help='the themes folder (default: themes/ next to this script)')
-    p.add_argument('--kicad-version', default=KICAD_VERSION,
-                   help='KiCad settings version, the folder name under kicad/ (default %s)' % KICAD_VERSION)
+    p.add_argument('--kicad-version', help='KiCad settings version, the folder name under kicad/, such as 9.0 '
+                   '(default: the installed KiCad\'s)')
     p.add_argument('--config-dir', help='the KiCad settings folder that holds colors/, when it is not the usual one')
     sub = p.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('list', help='the themes, and whether this machine has them')

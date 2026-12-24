@@ -1,7 +1,7 @@
 (kicad_sch
-	(version 20260306)
+	(version 20250114)
 	(generator "eeschema")
-	(generator_version "10.0")
+	(generator_version "9.0")
 	(uuid "f407a9e5-fa5a-5d75-9ebe-0e0f602f6d67")
 	(paper "A4")
 	(title_block
@@ -26,7 +26,7 @@
 			(type color)
 			(color 0 0 0 1)
 		)
-		(uuid "f407a9e5-124a-5f81-89cb-e8a74ecdf5ca")
+		(uuid f407a9e5-124a-5f81-89cb-e8a74ecdf5ca)
 	)
 	(polyline
 		(pts
@@ -40,7 +40,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-5243-596e-9b2f-e7ae7d982fff")
+		(uuid f407a9e5-5243-596e-9b2f-e7ae7d982fff)
 	)
 	(rectangle
 		(start 154.94 27.94)
@@ -53,7 +53,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-71f6-590a-8e0b-72ac2b05cfdd")
+		(uuid f407a9e5-71f6-590a-8e0b-72ac2b05cfdd)
 	)
 	(polyline
 		(pts
@@ -68,7 +68,7 @@
 			(type color)
 			(color 0 0 0 1)
 		)
-		(uuid "f407a9e5-762c-51cc-bb99-d19864d84a33")
+		(uuid f407a9e5-762c-51cc-bb99-d19864d84a33)
 	)
 	(polyline
 		(pts
@@ -83,7 +83,7 @@
 			(type color)
 			(color 0 0 0 1)
 		)
-		(uuid "f407a9e5-9ac5-5ba9-86cd-8a2756d875a0")
+		(uuid f407a9e5-9ac5-5ba9-86cd-8a2756d875a0)
 	)
 	(rectangle
 		(start 20.32 27.94)
@@ -96,7 +96,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-b2c5-53bc-9430-54cc8bc7c4ac")
+		(uuid f407a9e5-b2c5-53bc-9430-54cc8bc7c4ac)
 	)
 	(polyline
 		(pts
@@ -111,7 +111,7 @@
 			(type color)
 			(color 0 0 0 1)
 		)
-		(uuid "f407a9e5-e8ce-564b-a7ce-83d509d6afc3")
+		(uuid f407a9e5-e8ce-564b-a7ce-83d509d6afc3)
 	)
 	(text "HOLES AND CONNECTORS"
 		(exclude_from_sim no)
@@ -352,7 +352,6 @@
 		)
 		(column_widths 30.48 30.48 30.48 30.48)
 		(row_heights 3.81 3.81 3.81 3.81 3.81 3.81)
-		(uuid "f407a9e5-eb42-54bf-943f-7d4b34d4a40c")
 		(cells
 			(table_cell "Layer"
 				(exclude_from_sim no)

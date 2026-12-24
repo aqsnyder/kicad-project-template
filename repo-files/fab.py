@@ -17,11 +17,12 @@ set     writes the profile into <board>/<project>.kicad_dru above the board's ow
 list    shows the profiles and each board's fab.
 verify  exits 1 when a board's fab rules or Board Setup minimums no longer match its profile in hw/fabs.
 check   runs KiCad's DRC (errors only) on a temporary copy of each board once per profile and prints which fabs
-        can make it. Needs kicad-cli (KiCad 10). The board itself is not changed. A profile whose copper-layers
-        range leaves out the board's copper layer count shows "n/a (N layers)" and gets no DRC. Only DRC geometry
-        and the layer count are checked, not board thickness, copper weight or stackup. KiCad silently ignores a
-        whole rules file that has an error in it, so check adds a canary rule and item to each copy and reports
-        RULES NOT LOADED when the canary does not fire. Exits 1 in that case, 2 when it cannot run, else 0.
+        can make it. Needs kicad-cli (KiCad 9, 10 or 11). The board itself is not changed. A profile whose
+        copper-layers range leaves out the board's copper layer count shows "n/a (N layers)" and gets no DRC. Only
+        DRC geometry and the layer count are checked, not board thickness, copper weight or stackup. KiCad 9 and 10
+        silently ignore a whole rules file that has an error in it, so check adds a canary rule and item to each
+        copy and reports RULES NOT LOADED when the canary does not fire. KiCad 11 refuses such a file and runs no
+        DRC, which check reports the same way. Exits 1 in that case, 2 when it cannot run, else 0.
 
 BOARD is a board folder (hw/<board>) or just its name. --all means every folder next to this script that holds a
 .kicad_pro. Standard library only; Python 3.9 or newer.
@@ -46,9 +47,12 @@ BOARD_SETUP_KEYS = (
     'min_through_hole_diameter', 'min_hole_clearance', 'min_hole_to_hole', 'min_copper_edge_clearance',
     'min_microvia_diameter', 'min_microvia_drill', 'min_silk_clearance', 'min_text_height', 'min_text_thickness',
 )
-CANARY = 'fab.py canary'
-CANARY_RULE = ('\n(rule "%s"\n\t(severity error)\n\t(constraint text_height (min 50mm))\n'
-               '\t(condition "A.Text == \'%s\'"))\n' % (CANARY, CANARY))
+# KiCad reports no more than 199 violations of a type. The canary is a failed assertion, a type that only custom rules
+# make, so the board's keepouts, small texts and so on cannot use up its 199. The condition is there because the
+# assertion alone fails on every item that has no text. The canary is far away, so it touches nothing of the board's.
+CANARY, CANARY_TYPE = 'fab.py canary', 'assertion_failure'
+CANARY_RULE = ('\n(rule "%s"\n\t(severity error)\n\t(constraint assertion "A.Text != \'%s\'")\n'
+               '\t(condition "A.Text == \'%s\'"))\n' % (CANARY, CANARY, CANARY))
 CANARY_TEXT = ('\t(gr_text "%s"\n\t\t(at -500 -500 0)\n\t\t(layer "F.SilkS")\n'
                '\t\t(uuid "00000000-fab0-4ca7-8a2a-000000000001")\n\t\t(effects\n\t\t\t(font\n'
                '\t\t\t\t(size 1.5 1.5)\n\t\t\t\t(thickness 0.2)\n\t\t\t)\n\t\t)\n\t)\n' % CANARY)
@@ -383,9 +387,12 @@ def cmd_verify(a):
 
 
 def kicad_cli():
-    exe = os.environ.get('KICAD_CLI') or shutil.which('kicad-cli')
+    named = os.environ.get('KICAD_CLI')
+    exe = shutil.which(named or 'kicad-cli')
+    if named and not exe:
+        raise FabError('KICAD_CLI is %s, which is not a program' % named)
     if not exe:
-        # newest install first: an older kicad-cli can't load a KiCad 10 board ("Failed to load board")
+        # newest install first: an older kicad-cli can't load a newer KiCad's board ("Failed to load board")
         version = lambda c: [int(n) for n in re.findall(r'\d+', c.split(os.sep)[-3])]     # noqa: E731
         for c in sorted(glob.glob(r'C:\Program Files\KiCad\*\bin\kicad-cli.exe'), key=version, reverse=True) + \
                 ['/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli']:
@@ -393,48 +400,67 @@ def kicad_cli():
                 exe = c
                 break
         if not exe:
-            raise FabError('kicad-cli not found: install KiCad 10 or set KICAD_CLI')
+            raise FabError('kicad-cli not found: install KiCad 9 or newer, or set KICAD_CLI')
     return exe
 
 
 def add_canary(board):
-    """In a scratch copy only: a text item and a rule that must flag it, to prove KiCad loaded the rules."""
-    with open(board.dru, 'a', encoding='utf-8', newline='\n') as f:
-        f.write(CANARY_RULE)
+    """In a scratch copy only: a text item and a rule that must flag it, to prove KiCad loaded the rules. KiCad tests
+    no assertion when the board's settings ignore failed ones, whatever the rule says, so they are made an error.
+    Returns True when the board ignores them: its own failed assertions do not count then."""
+    with open(board.pro, encoding='utf-8') as f:
+        data = json.load(f)
+    severities = data.setdefault('board', {}).setdefault('design_settings', {}).setdefault('rule_severities', {})
+    ignored = severities.get(CANARY_TYPE) == 'ignore'
+    if ignored:
+        severities[CANARY_TYPE] = 'error'
+        write_json(board.pro, data)
+    # A failed assertion of the board's own takes one of the 199 also when its rule keeps it out of the report. As a
+    # warning it is in the report, and is not counted either.
+    with open(board.dru, encoding='utf-8') as f:
+        rules = re.split(r'(?=\(rule\b)', f.read())
+    rules = [re.sub(r'\(severity\s+(ignore|exclusion)\)', '(severity warning)', r)
+             if re.search(r'\(constraint\s+assertion\b', r) else r for r in rules]
+    with open(board.dru, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(''.join(rules) + CANARY_RULE)
     with open(board.pcb, encoding='utf-8') as f:
         t = f.read().replace('\r\n', '\n').rstrip()
     if not t.endswith(')'):
         raise FabError('%s does not end with ")"' % board.pcb)
     with open(board.pcb, 'w', encoding='utf-8', newline='\n') as f:
         f.write(t[:-1].rstrip('\n') + '\n' + CANARY_TEXT + ')\n')
+    return ignored
 
 
-def drc_errors(cli, pcb, report):
-    """({type: count} of DRC errors without the canary's, True if the canary rule fired)."""
-    r = subprocess.run([cli, 'pcb', 'drc', '--format', 'json', '--severity-error', '-o', report, pcb],
-                       capture_output=True, text=True)
+def drc_errors(cli, board, report):
+    """({type: count} of DRC errors without the canary's, True if KiCad loaded the rules, KiCad's message about the
+    rules file or None). A failed assertion of the board's own rules proves the same as the canary's, and a warning
+    as much as an error: many of them can use up the canary's 199."""
+    r = subprocess.run([cli, 'pcb', 'drc', '--format', 'json', '--severity-error', '--severity-warning', '-o', report,
+                        board.pcb], capture_output=True, text=True)
     try:
         with open(report, encoding='utf-8') as f:
             j = json.load(f)
     except (OSError, ValueError):
-        raise FabError('DRC failed on %s:\n%s%s' % (pcb, r.stdout, r.stderr))
-    types, fired = {}, False
+        for line in (r.stdout + r.stderr).splitlines():
+            if os.path.basename(board.dru) in line:      # KiCad 11, on a rules file it cannot read
+                return {}, False, line.replace(board.dru, os.path.basename(board.dru))
+        raise FabError('DRC failed on %s:\n%s%s' % (board.pcb, r.stdout, r.stderr))
+    types, loaded = {}, False
     for v in j.get('violations', []):
-        if CANARY in v.get('description', ''):
-            fired = True
-            continue
+        loaded = loaded or v.get('type') == CANARY_TYPE
         if any(CANARY in i.get('description', '') for i in v.get('items', [])):
             continue
         if v.get('severity', 'error') == 'error':
             types[v.get('type', '?')] = types.get(v.get('type', '?'), 0) + 1
-    return types, fired
+    return types, loaded, None
 
 
 def cmd_check(a):
     profiles = load_profiles(fabs_dir(a.fabs))
     boards = find_boards(a.boards, a.all or not a.boards)
     cli = kicad_cli()
-    results = {}
+    results, said = {}, {}
     for b in boards:
         current = b.current_profile()
         layers = b.copper_layers()
@@ -455,12 +481,14 @@ def cmd_check(a):
                         shutil.copyfile(src, os.path.join(d, f))
                 copy = Board(d)
                 apply(p, copy, force=True)
-                add_canary(copy)
-                types, fired = drc_errors(cli, copy.pcb, os.path.join(tmp, 'drc.json'))
+                ignored = add_canary(copy)
+                types, loaded, said[b.label(), p.id] = drc_errors(cli, copy, os.path.join(tmp, 'drc.json'))
+                if ignored:
+                    types.pop(CANARY_TYPE, None)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
             row['fabs'][p.id] = {'applies': True, 'errors': sum(types.values()), 'types': types,
-                                 'rules_loaded': fired}
+                                 'rules_loaded': loaded}
     unloaded = [(n, pid) for n, r in results.items() for pid, e in r['fabs'].items()
                 if e['applies'] and not e['rules_loaded']]
     if a.json:
@@ -497,9 +525,11 @@ def cmd_check(a):
             for i in ids:
                 print('  %-*s %s' % (w, i, cell(r, i)))
     for name, pid in unloaded:
-        print('%s with %s: KiCad did not load the rules, so DRC ran without them. Look for a mistake in %s or in '
-              'the board rules below the "%s" line (KiCad gives no message).'
-              % (name, pid, os.path.relpath(profiles[pid].path), BOARD_MARK), file=sys.stderr)
+        message = said[name, pid]
+        print('%s with %s: KiCad did not load the rules, so its DRC does not count. Look for a mistake in %s or in '
+              'the board rules below the "%s" line (%s).'
+              % (name, pid, os.path.relpath(profiles[pid].path), BOARD_MARK,
+                 'KiCad says: ' + message if message else 'KiCad gives no message'), file=sys.stderr)
     return 1 if unloaded else 0
 
 

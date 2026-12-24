@@ -2,14 +2,16 @@
 
     import boardgeom
     b = boardgeom.Board('hw/main-board/main-board.kicad_pcb')
-    b.outline      # [('line', p, q) | ('arc', start, mid, end) | ('circle', centre, radius) | ('poly', [p...])]
+    b.outline      # [('line', p, q) | ('arc', start, mid, end) | ('circle', centre, radius) | ('poly', [p...]) |
+                   #  ('path', [p...])]: a poly is closed, a path is open
     b.bbox         # (x0, y0, x1, y1) of the outline, board mm (y down, as in the board editor); None: no outline
     b.footprints   # [Footprint]: ref, value, lib_id, side, x, y, rot, box, drill, dnp
     b.stackup      # [(layer, type, thickness mm or None, material)], top to bottom; b.finish, b.thickness
 
 The outline is every graphic on Edge.Cuts, the board's own and those inside footprints (a footprint's graphics
-are stored in its own frame: they are turned and moved to the board here). Standard library and schdraw's parser
-only; the board file is read, never written.
+are stored in its own frame: they are scaled, turned and moved to the board here). Boards of KiCad 9, 10 and 11 are
+read. A rectangle with rounded corners (since KiCad 10) comes out as a poly, an ellipse (since KiCad 11) as a poly or
+a path. Standard library and schdraw's parser only; the board file is read, never written.
 """
 import math
 import os
@@ -48,10 +50,85 @@ def arc_points(start, mid, end, n=24):
     return [(ux + r * math.cos(a0 + sweep * i / n), uy + r * math.sin(a0 + sweep * i / n)) for i in range(n + 1)]
 
 
+def ellipse_points(centre, u, v, start=0.0, end=360.0, n=72):
+    """Points centre + u cos t + v sin t with t from start to end degrees, the outermost ones in x and y included,
+    so that they also give the exact extents."""
+    t0, t1 = math.radians(start), math.radians(end)
+    turns = [t0 + (t1 - t0) * i / n for i in range(n + 1)]
+    for i in (0, 1):
+        t = math.atan2(v[i], u[i])                     # farthest there, and half a turn on
+        t += math.pi * math.ceil((t0 - t) / math.pi)
+        while t < t1:
+            if min(abs(t - other) for other in turns) > 1e-3:      # KiCad drops a point that is there twice
+                turns.append(t)
+            t += math.pi
+    return [(centre[0] + u[0] * math.cos(t) + v[0] * math.sin(t), centre[1] + u[1] * math.cos(t) + v[1] * math.sin(t))
+            for t in sorted(turns)]
+
+
+def rect_points(p, q, radius=0.0):
+    """The corners of a rectangle given by two opposite ones; with a corner radius, points along its outline."""
+    (x0, y0), (x1, y1) = p, q
+    r = min(radius, abs(x1 - x0) / 2, abs(y1 - y0) / 2)
+    if r <= 0:
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    x0, x1, y0, y1 = min(x0, x1) + r, max(x0, x1) - r, min(y0, y1) + r, max(y0, y1) - r
+    pts = [c for x, y, a in ((x1, y0, -90), (x1, y1, 0), (x0, y1, 90), (x0, y0, 180))
+           for c in ellipse_points((x, y), (r, 0.0), (0.0, r), a, a + 90, 18)]
+    return [c for i, c in enumerate(pts) if math.dist(c, pts[i - 1]) > 1e-6]       # no straight side: a point twice
+
+
+def graphic(g, place=lambda p: p, scale=(1.0, 1.0)):
+    """The shape of a gr_ or fp_ node; None for a text or another node with no outline. place: from the node's frame
+    to the board's; scale: how much of that is scaling."""
+    kind = str(g[0])[3:]
+
+    def at(key):
+        return _xy(D.first(g, key))
+
+    def ellipse(centre, u, v, *turns):
+        c = place(centre)
+        ends = [place((centre[0] + w[0], centre[1] + w[1])) for w in (u, v)]
+        return ellipse_points(c, *[(p[0] - c[0], p[1] - c[1]) for p in ends], *turns)
+
+    even = abs(scale[0] - scale[1]) < 1e-9
+    if kind == 'line':
+        return ('line', place(at('start')), place(at('end')))
+    if kind == 'rect':
+        radius = D.first(g, 'radius')
+        return ('poly', [place(p) for p in rect_points(at('start'), at('end'), float(radius[1]) if radius else 0.0)])
+    if kind == 'arc':
+        ends = [at(k) for k in ('start', 'mid', 'end')]
+        return ('arc',) + tuple(place(p) for p in ends) if even else ('path', [place(p) for p in arc_points(*ends)])
+    if kind == 'circle':
+        c, e = at('center'), at('end')
+        r = math.hypot(e[0] - c[0], e[1] - c[1])
+        return ('circle', place(c), r * scale[0]) if even else ('poly', ellipse(c, (r, 0.0), (0.0, r))[:-1])
+    if kind == 'poly':
+        pts = []
+        for p in D.first(g, 'pts')[1:]:                  # corners, and arcs between them
+            pts += [_xy(p)] if p[0] == 'xy' else arc_points(*[_xy(D.first(p, k)) for k in ('start', 'mid', 'end')])
+        return ('poly', [place(p) for p in pts])
+    if kind in ('ellipse', 'ellipse_arc'):
+        a, b, turn, start, end = (float(n[1]) if n else 0.0 for n in (D.first(g, k) for k in (
+            'major_radius', 'minor_radius', 'rotation_angle', 'start_angle', 'end_angle')))
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        if kind == 'ellipse':
+            return ('poly', ellipse(at('center'), (a * c, a * s), (-b * s, b * c))[:-1])
+        return ('path', ellipse(at('center'), (a * c, a * s), (-b * s, b * c), start,
+                                end if end > start else end + 360.0))
+    return None
+
+
 class Footprint:
     def __init__(self, node):
         self.lib_id = node[1]
-        at = D.first(node, 'at')
+        self.scale = (1.0, 1.0)
+        at, tr = D.first(node, 'at'), D.first(node, 'transform')
+        if tr is not None:                               # KiCad 11
+            where = {n[0]: [float(v) for v in n[1:]] for n in tr[1:]}
+            at = ['at'] + where.get('translate', [0.0, 0.0]) + where.get('rotate', [])
+            self.scale = tuple(where.get('scale', self.scale))
         self.x, self.y = float(at[1]), float(at[2])
         self.rot = float(at[3]) if len(at) > 3 else 0.0
         self.side = 'bottom' if D.first(node, 'layer')[1].startswith('B.') else 'top'
@@ -68,18 +145,19 @@ class Footprint:
             if g[0] == 'pad':
                 pat = D.first(g, 'at')
                 c = self.place((float(pat[1]), float(pat[2])))
-                size = D.first(g, 'size')
-                half = max(float(size[1]), float(size[2])) / 2
+                turn = float(pat[3]) if len(pat) > 3 else 0.0
+                size = [float(v) for v in D.first(g, 'size')[1:3]]
+                half = max(self._scaled(size, turn, g[3] == 'circle')) / 2
                 pads += [(c[0] - half, c[1] - half), (c[0] + half, c[1] + half)]
                 drill = D.first(g, 'drill')
                 if drill is not None:
                     nums = [float(v) for v in drill[1:] if re.match(r'^-?[\d.]+$', str(v))]
                     if nums:
-                        self.drill = max(self.drill, max(nums))
+                        self.drill = max([self.drill] + self._scaled((nums + nums)[:2], turn, 'oval' not in drill))
             elif str(g[0]).startswith('fp_'):
                 layer = D.first(g, 'layer')
                 layer = layer[1] if layer else ''
-                shape = self._shape(g)
+                shape = graphic(g, self.place, self.scale)
                 if shape is None:
                     continue
                 if layer == 'Edge.Cuts':
@@ -90,24 +168,17 @@ class Footprint:
         self.box = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
 
     def place(self, p):
-        q = _turn(p, self.rot)
+        q = _turn((p[0] * self.scale[0], p[1] * self.scale[1]), self.rot)
         return (self.x + q[0], self.y + q[1])
 
-    def _shape(self, g):
-        kind = str(g[0])[3:]
-        if kind == 'line':
-            return ('line', self.place(_xy(D.first(g, 'start'))), self.place(_xy(D.first(g, 'end'))))
-        if kind == 'rect':
-            (x0, y0), (x1, y1) = _xy(D.first(g, 'start')), _xy(D.first(g, 'end'))
-            return ('poly', [self.place(p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
-        if kind == 'arc':
-            return ('arc',) + tuple(self.place(_xy(D.first(g, k))) for k in ('start', 'mid', 'end'))
-        if kind == 'circle':
-            c, e = _xy(D.first(g, 'center')), _xy(D.first(g, 'end'))
-            return ('circle', self.place(c), math.hypot(e[0] - c[0], e[1] - c[1]))
-        if kind == 'poly':
-            return ('poly', [self.place(_xy(p)) for p in D.find(D.first(g, 'pts'), 'xy')])
-        return None
+    def _scaled(self, size, turn, is_round):
+        """A pad's or a hole's two sizes as KiCad 11 scales them: round ones by the mean of the footprint's two
+        scales, others by the scales mixed according to the pad's angle in the footprint."""
+        sx, sy = self.scale
+        if is_round:
+            return [v * (sx + sy) / 2 for v in size]
+        c2 = math.cos(math.radians(turn - self.rot)) ** 2
+        return [size[0] * (sx * c2 + sy * (1 - c2)), size[1] * (sx * (1 - c2) + sy * c2)]
 
 
 def shape_points(shape):
@@ -135,19 +206,9 @@ class Board:
             layer = D.first(g, 'layer')
             if layer is None or layer[1] != 'Edge.Cuts':
                 continue
-            kind = str(g[0])[3:]
-            if kind == 'line':
-                self.outline.append(('line', _xy(D.first(g, 'start')), _xy(D.first(g, 'end'))))
-            elif kind == 'rect':
-                (x0, y0), (x1, y1) = _xy(D.first(g, 'start')), _xy(D.first(g, 'end'))
-                self.outline.append(('poly', [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]))
-            elif kind == 'arc':
-                self.outline.append(('arc',) + tuple(_xy(D.first(g, k)) for k in ('start', 'mid', 'end')))
-            elif kind == 'circle':
-                c, e = _xy(D.first(g, 'center')), _xy(D.first(g, 'end'))
-                self.outline.append(('circle', c, math.hypot(e[0] - c[0], e[1] - c[1])))
-            elif kind == 'poly':
-                self.outline.append(('poly', [_xy(p) for p in D.find(D.first(g, 'pts'), 'xy')]))
+            shape = graphic(g)
+            if shape is not None:
+                self.outline.append(shape)
         self.footprints = [Footprint(f) for f in D.find(tree, 'footprint')]
         for f in self.footprints:
             self.outline += f.edge

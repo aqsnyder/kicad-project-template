@@ -11,8 +11,12 @@
 # Output names, e.g. main-board_v0.1. {project} is the board folder, {revision} its REVISION text variable.
 name_template = "{project}_v{revision}"
 
-# The part library is hw/lib, beside every board folder: its 3-D models go into the fab package's STEP
-# (kicad-fab-package 0.1.1 or later).
+# Order files for the fab itself, beside the MacroFab upload zip: pcbway, fumax, jlcpcb, or auto for the fab that the
+# board's FAB text variable names (hw/fab.py set writes it). "auto" stops with an error for any other fab.
+# https://github.com/aqsnyder/kicad-fab-package/blob/main/docs/fabs.md
+# fab = ["macrofab", "auto"]
+
+# The part library is hw/lib, beside every board folder: its 3-D models go into the fab package's STEP.
 library_dir = "../lib"
 library_model_paths = ["3d_models"]
 

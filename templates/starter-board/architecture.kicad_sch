@@ -1,7 +1,7 @@
 (kicad_sch
-	(version 20260306)
+	(version 20250114)
 	(generator "eeschema")
-	(generator_version "10.0")
+	(generator_version "9.0")
 	(uuid "f407a9e5-58e2-5be2-a15d-415c9fd0e5e7")
 	(paper "A3")
 	(title_block
@@ -24,7 +24,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-171b-5b7d-b223-c28f4a04abc1")
+		(uuid f407a9e5-171b-5b7d-b223-c28f4a04abc1)
 	)
 	(rectangle
 		(start 289.56 199.39)
@@ -37,7 +37,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-38c9-562d-b1c2-569bd01114b7")
+		(uuid f407a9e5-38c9-562d-b1c2-569bd01114b7)
 	)
 	(rectangle
 		(start 180.34 209.55)
@@ -50,7 +50,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-7c1c-5b73-b933-474767f4cc57")
+		(uuid f407a9e5-7c1c-5b73-b933-474767f4cc57)
 	)
 	(rectangle
 		(start 127 209.55)
@@ -63,7 +63,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-8585-529c-adbe-61edf2ecc8d6")
+		(uuid f407a9e5-8585-529c-adbe-61edf2ecc8d6)
 	)
 	(rectangle
 		(start 20.32 245.11)
@@ -76,7 +76,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-88fd-5a9e-93e1-25ca04aac57b")
+		(uuid f407a9e5-88fd-5a9e-93e1-25ca04aac57b)
 	)
 	(rectangle
 		(start 20.32 35.56)
@@ -89,7 +89,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-e9c5-534f-95f0-2d64269bf7af")
+		(uuid f407a9e5-e9c5-534f-95f0-2d64269bf7af)
 	)
 	(rectangle
 		(start 73.66 209.55)
@@ -102,7 +102,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "f407a9e5-f927-5b0b-a831-01b27d653bcf")
+		(uuid f407a9e5-f927-5b0b-a831-01b27d653bcf)
 	)
 	(text "serial ports (UART)"
 		(exclude_from_sim no)

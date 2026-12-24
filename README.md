@@ -1,14 +1,16 @@
 # kicad-project-template
 
-**A KiCad 10 starting point for boards built with
+**A starting point for KiCad boards built with
 [kicad-part-importer](https://github.com/aqsnyder/kicad-part-importer) and
-[kicad-fab-package](https://github.com/aqsnyder/kicad-fab-package).**
+[kicad-fab-package](https://github.com/aqsnyder/kicad-fab-package).** It works with KiCad 9, 10 and 11 (tested with
+9.0.9, 10.0.9 and 11.0.0 RC1).
 
 It is unbranded on purpose. Each project copies it once and brands its own copy; nothing links the
 projects together afterwards. The parts that must stay the same everywhere live in the two tools, which every
 repository pins to a release.
 
 - [What is in it](#what-is-in-it)
+- [KiCad versions](#kicad-versions)
 - [Set up a repository](#set-up-a-repository)
 - [Add a board](#add-a-board)
 - [Make it yours](#make-it-yours)
@@ -29,8 +31,8 @@ repository pins to a release.
 | `themes/` | KiCad colour themes: `Altium_Theme`, an Altium-style look for the schematic and board editors |
 | `repo-files/` | Repository-level files: `fab.py`, `theme.py`, the front-page scripts in `tools/`, `kicad-fab.toml`, pinned tool requirements, the `hardware` workflow, a `.gitignore` block |
 | `scripts/kicad_template.py` | `init-repo` and `new-board`, so a person or an agent can do the setup from a terminal |
-| `tests/` | The self-test's fab fixture: 2- and 4-layer boards with known violations, and what each fab must find. Also the net class check |
-| `.github/workflows/self-test.yml` | Builds demo repositories from the template and runs KiCad 10, both tools and `fab.py` on them |
+| `tests/` | The self-test's fab fixture: 2- and 4-layer boards with known violations, and what each fab must find. Also the checks of the net classes, of the file formats, of the board file reader and of how `fab.py` tells that KiCad loaded a rules file |
+| `.github/workflows/self-test.yml` | Builds demo repositories from the template and runs KiCad 9, 10 and 11, both tools and `fab.py` on them |
 
 What the starter board is set up with:
 
@@ -53,6 +55,19 @@ What the starter board is set up with:
 - **A drawing sheet** (`drawing-sheet.kicad_wks`) with a title block of 187 x 42 mm: a logo box, comments,
   company, variant, board and project name, sheet title, file name, designer, date, revision, sheet path,
   reviewer, size and sheet number.
+
+## KiCad versions
+
+KiCad opens the files of every older version, but refuses those of a newer one. So everyone who works on a board, and
+the `hardware` workflow, should use the same KiCad.
+
+- **The template is in KiCad 9's file format,** so KiCad 9, 10 and 11 open it. `new-board` brings the new board's
+  sheets and board file to the format of the installed KiCad (10 or 11), and the first save in KiCad then changes only
+  what you edited. With KiCad 9, or without `kicad-cli`, they stay in the template's format. The command says which.
+- **The scripts keep a sheet's format.** `frontpages.py` and `schdraw.py` write each sheet in the format that the
+  project's files have, so a KiCad 9 project stays one.
+- **The `hardware` workflow runs KiCad 10.** For KiCad 9 or 11 change the image in `.github/workflows/hardware.yml`;
+  the comment there names the two tags.
 
 ## Set up a repository
 
@@ -121,8 +136,9 @@ The folder name becomes the project name (`hw/main-board/main-board.kicad_pro`),
 outputs `main-board_v0.1`. `new-board` sets `RELEASE_DATE` to today, `DESIGNER` to your `git config user.name` unless you pass
 `--designer`, copies `hw/drawing-sheet.kicad_wks` into the board, and lists every category library of `hw/lib` in the
 board's `sym-lib-table` and `fp-lib-table`. The board starts on PCBWay; `--fab jlcpcb-2layer` starts it on another
-fab. It also draws the schematic's [front pages](#front-pages) for the new board. The two board views on the
-cover need KiCad's `kicad-cli`; without it the cover says how to get them later.
+fab. It brings the files to the installed KiCad's format (see [KiCad versions](#kicad-versions)) and draws the
+schematic's [front pages](#front-pages) for the new board. The two board views on the cover need KiCad's `kicad-cli`;
+without it the cover says how to get them later.
 
 **From KiCad instead:** set `KICAD_USER_TEMPLATE_DIR` to this repository's `templates` folder (*Preferences >
 Configure Paths*), then *File > New Project from Template > User Templates > Starter board*, and create the project
@@ -156,7 +172,8 @@ template*, or a plain copy): put the logo in the template's drawing sheet
 `COMPANY` and `PROJECT_NAME` in `templates/starter-board/starter-board.kicad_pro` (and the matching `COMPANY`
 property in the `.kicad_pcb`), and change `DEFAULT_FAB` in `scripts/kicad_template.py` if your boards usually go
 elsewhere (then run `python3 repo-files/fab.py set <profile> templates/starter-board`). The self-test keeps working
-in the copy.
+in the copy, as long as its board file and sheets stay in KiCad 9's format. Change them in a text editor or in KiCad 9:
+a save in KiCad 10 or 11 turns them into files that KiCad 9 does not open, and the self-test then fails.
 
 ## Colours
 
@@ -178,17 +195,20 @@ python3 hw/theme.py install
 Then restart KiCad and choose **Altium_Theme** under *Preferences > Preferences > Schematic Editor > Colors*, and
 again under *PCB Editor > Colors*.
 
-| System | Where `install` puts it |
+| System | Where `install` puts it (for KiCad 9 and 11 the folder is `9.0` or `11.0`) |
 |---|---|
 | Windows | `%APPDATA%\kicad\10.0\colors` |
 | Linux | `~/.config/kicad/10.0/colors` (`$XDG_CONFIG_HOME/kicad/10.0/colors` when that is set) |
 | macOS | `~/Library/Preferences/kicad/10.0/colors` |
 
+- **The version** is the installed `kicad-cli`'s: the one on the `PATH`, else the newest installed. Without a
+  `kicad-cli` it is the newest version that has a settings folder. `--kicad-version 9.0` picks another one: a machine
+  with two KiCads needs the theme once for each.
 - **`python3 hw/theme.py list`** shows whether this machine has the theme.
 - **Your own edits are kept.** When the installed copy has other colours, `install` leaves it alone and exits with
   status 1. `install --force` replaces it and keeps the old file beside it as `Altium_Theme.json.bak`.
-- **Other setups:** `--kicad-version 11.0` for another KiCad version, `--config-dir DIR` for a Flatpak or portable
-  KiCad (the folder that holds `colors`). `KICAD_CONFIG_HOME` is honoured as KiCad honours it.
+- **Other setups:** `--config-dir DIR` for a Flatpak or portable KiCad (the folder that holds `colors`).
+  `KICAD_CONFIG_HOME` is honoured as KiCad honours it.
 - **Without an adopting repository** (a project made with *New Project from Template*): run
   `python3 repo-files/theme.py install` in a clone of this repository.
 - **To add or change a theme,** put its `.json` file in `hw/themes/`. The file name is the theme's name.
@@ -203,7 +223,7 @@ kicad-cli sch export pdf --theme Altium_Theme -o main-board.pdf hw/main-board/ma
 theme it cannot find: it plots in KiCad's default colours. On a CI machine, install the theme first with
 `python3 hw/theme.py install --create`, which also makes the settings folder when KiCad has not run there yet.
 
-kicad-fab-package 0.1.1 always plots its schematic PDF in KiCad's built-in default theme. That PDF shows the net
+kicad-fab-package always plots its schematic PDF in KiCad's built-in default theme. That PDF shows the net
 class colours, which come from the project, but not the theme.
 
 ### Net classes
@@ -290,8 +310,9 @@ or reordered (pages, contents table and headings follow), and after `frontpages.
   `frontpages.json` by the sheet's name and the note's first words: `"callouts": {"Power": {"J1: external
   supply": "critical"}}`. The next run draws a box of that kind around the note, where it stands.
 - **Text variables.** The pages and the title block show `BOARD_NAME`, `PROJECT_NAME`, `COMPANY`, `DESIGNER`,
-  `REVIEWER`, `REVISION`, `RELEASE_DATE` and `FAB` (*File > Schematic Setup > Text Variables*). `VARIANT` is a
-  variable of KiCad 10's own, which wins over the project's: the cover and the title block show it empty.
+  `REVIEWER`, `REVISION`, `RELEASE_DATE` and `FAB` (*File > Schematic Setup > Text Variables*). They also show
+  `VARIANT`. KiCad 10 and 11 have a variable of that name themselves, which wins over the project's and is empty
+  without a design variant; KiCad 9 shows the project's value.
 - **Fonts.** The pages name Times New Roman and Arial. A machine without them substitutes its own. On KiCad's
   Docker image, which has neither, the text set in them could not be read back from a plotted PDF with
   `pdftotext`; the SVG plot holds it as text everywhere.
@@ -310,7 +331,9 @@ or Chrome, and the text is measured with Arial Narrow or Liberation Sans Narrow;
 starter board has no drawing.
 
 The self-test checks that the starter board's pages and title block are what the scripts draw, that `new-board`
-draws them for a new board with its two views, and that KiCad's own save of every sheet leaves them unchanged.
+draws them for a new board with its two views, and that KiCad 10's and 11's own save of every sheet leaves them
+unchanged. `kicad-cli` 9 cannot save a sheet, so for KiCad 9 the self-test compares the starter board's sheets with
+the ones KiCad 11 writes for KiCad 9.
 
 ## Fabs
 
@@ -321,7 +344,7 @@ project file when it saves:
 python3 hw/fab.py list                              # profiles, and each board's fab
 python3 hw/fab.py set jlcpcb-2layer main-board      # one board (a name in hw/, or a folder)
 python3 hw/fab.py set pcbway-standard --all         # every board
-python3 hw/fab.py check --all                       # which fabs can make each board (needs KiCad 10)
+python3 hw/fab.py check --all                       # which fabs can make each board (needs KiCad)
 ```
 
 | Profile | Fab | Copper layers | Main limits (no extra charge) |
@@ -347,10 +370,12 @@ weight or stackup, so compare those with the fab's page. `set` prints a note whe
 board's layer count. The `hardware` workflow puts this table in every run's summary and warns when a board's fab
 settings drift from its profile (`fab.py verify`).
 
-**A mistake in a rules file turns off all of its rules, silently.** KiCad 10 skips a `.kicad_dru` it cannot read,
-including the fab rules above the board rules, and its DRC still passes. `check` guards against this: it adds a
-canary rule and item to each scratch copy, prints `RULES NOT LOADED` when the canary does not fire, and exits 1, so
-the `hardware` workflow fails. `fab.py` also checks parentheses and quotes when it loads a profile or sets a fab.
+**A mistake in a rules file turns off all of its rules, silently.** KiCad 9 and 10 skip a `.kicad_dru` they cannot
+read, including the fab rules above the board rules, and `kicad-cli`'s DRC still passes. `check` guards against this:
+it adds a canary rule and item to each scratch copy, prints `RULES NOT LOADED` when the canary does not fire, and
+exits 1, so the `hardware` workflow fails. KiCad 11's `kicad-cli` runs no DRC with such a file and says what is wrong
+with it; `check` prints that message with its `RULES NOT LOADED`. `fab.py` also checks parentheses and quotes when it
+loads a profile or sets a fab.
 
 **Adding a fab** means adding one file. Copy a profile in `hw/fabs/`, rename it (the name is the profile id), and edit
 it:
@@ -373,7 +398,7 @@ The keys `board-setup` accepts are the Board Setup names in the `.kicad_pro`: `m
 `min_hole_to_hole`, `min_copper_edge_clearance`, `min_microvia_diameter`, `min_microvia_drill`, `min_silk_clearance`,
 `min_text_height` and `min_text_thickness`.
 
-**Why general clearance is not a custom rule.** In KiCad 10 a matching `clearance` rule in `.kicad_dru` *replaces*
+**Why general clearance is not a custom rule.** In KiCad a matching `clearance` rule in `.kicad_dru` *replaces*
 the net class clearance instead of adding to it. A fab rule of 0.1 mm would let a 0.2 mm net class route at 0.1 mm,
 and DRC would not complain. Board Setup minimums are floors instead, so profiles put fab clearances there. `fab.py`
 refuses a profile with a `clearance` rule, and the self-test proves the net class still holds under every profile.
@@ -412,48 +437,49 @@ attaches the packages to the run as `fab-<tag>`. To use other tag names, change 
 Path filters do not apply to tags, so `**` would build packages for every tag, firmware and software tags included.
 Keep `/` out of hardware tags: artifact names cannot contain one.
 
-kicad-fab-package's BOM, placement file and upload zip are in MacroFab's format. The Gerbers and drill files in
-`fab/` suit any board house, so a bare-board order at JLCPCB or PCBWay works from them today; their assembly BOM and
-placement files do not exist yet (see [Known gaps](#known-gaps)).
+The package always holds the Gerbers, drill files, drawings and the 3D model, and by default the BOM, placement file
+and upload zip in MacroFab's format. kicad-fab-package also writes the order files of PCBWay, Fumax and JLCPCB. Its
+[fab profiles page](https://github.com/aqsnyder/kicad-fab-package/blob/main/docs/fabs.md) says what each one gets and
+how far it has been tried. To get those of the board's own fab as well, take the `#` off this line in
+`kicad-fab.toml`:
+
+```toml
+fab = ["macrofab", "auto"]
+```
+
+`auto` is the fab that the board's `FAB` text variable names, which `fab.py set` writes: a board on `pcbway-standard`
+gets a `pcbway/` folder in its package, one on a JLCPCB profile a `jlcpcb/` folder. For a fab that kicad-fab-package
+has no order files for, `auto` stops with an error, so leave it out there.
 
 ## CI
 
 `hardware.yml` (in each adopting repository):
 
 - **library**: `kicad-part-importer --check-3d` on `hw/lib`. No KiCad needed.
-- **boards**: runs in KiCad's official Docker image (`kicad/kicad:10.0-full`), then ERC and DRC (with schematic parity) on every `hw/*/` project, each
-  with its own fab's rules. Errors fail the run; warnings are printed. Then `fab.py verify` (a warning on drift) and
-  `fab.py check` (the table of fabs, in the run summary). On a `hw-v*` tag, also the fab package of every board,
-  uploaded as an artifact. A board whose package fails does not stop the others: the step fails at the end, and the
-  packages that were made are still uploaded. The job runs as root while the checkout belongs to the runner user, so
-  it marks the checkout as a git `safe.directory`; without that, git refuses the checkout and both fab tools fail.
+- **boards**: runs in KiCad's official Docker image (`kicad/kicad:10.0-full`; the comment there says which tag is for
+  KiCad 9 or 11), then ERC and DRC (with schematic parity) on every `hw/*/` project, each with its own fab's rules.
+  Errors fail the run; warnings are printed. Then `fab.py verify` (a warning on drift) and `fab.py check` (the table
+  of fabs, in the run summary). On a `hw-v*` tag, also the fab package of every board, uploaded as an artifact. A
+  board whose package fails does not stop the others: the step fails at the end, and the packages that were made are
+  still uploaded. The job runs as root while the checkout belongs to the runner user, so it marks the checkout as a
+  git `safe.directory`; without that, git refuses the checkout and both fab tools fail.
 
-`self-test.yml` (this repository): makes a demo repository with `init-repo` and `new-board`, then runs the library
-check, ERC, DRC, kicad-macrofab-bom and kicad-fab-export on it with KiCad 10, renders the schematic and checks that
-the drawing sheet loads and the text variables resolve. It runs both fab tools in its own checkout as well, which, as
-in an adopting repository, belongs to the runner user rather than root, so the `safe.directory` line is tested. It
-also builds 2- and 4-layer fixture boards with known violations (`tests/make_fixture.py`), switches one between fabs
-and back with a board rule in place, and checks that each profile finds exactly its own limits plus the net class
-error, and shows `n/a` on the layer count it does not cover (`tests/check_fixture.py`). It runs in the same KiCad
-image as the `hardware` workflow, and warns when KiCad would rewrite the template files, which means they should be
-re-saved in the current KiCad.
+`self-test.yml` (this repository) runs everything that needs KiCad three times: in KiCad's images for 9.0, 10.0 and
+11.0.0 RC1. It makes a demo repository with `init-repo` and `new-board`, then runs the library check, ERC, DRC,
+kicad-macrofab-bom and kicad-fab-export on it, renders the schematic and checks that the drawing sheet loads, also in
+the fab package, and that the text variables resolve. It runs both fab tools in its own checkout as well, which, as in
+an adopting repository, belongs to the runner user rather than root, so the `safe.directory` line is tested. It also
+builds 2- and 4-layer fixture boards with known violations (`tests/make_fixture.py`), switches one between fabs and
+back with a board rule in place, and checks that each profile finds exactly its own limits plus the net class error,
+and shows `n/a` on the layer count it does not cover (`tests/check_fixture.py`). `tests/check_formats.py` checks that
+the template's files are in KiCad 9's format, that a new board is in the running KiCad's, and that a sheet drawn by
+`schdraw.py` is in its project's. `tests/check_boardgeom.py` compares what the Mechanical page reads from a board with
+KiCad 11's own figures. `tests/check_canary.py` checks that `fab.py check` tells a rules file that KiCad loaded from one
+it did not, on a board with more violations than KiCad reports.
 
 ## Known gaps
 
-All three are in kicad-fab-package 0.1.1. The self-test shows the drawing sheet and the empty board; the last needs
-an assembly order.
-
-- **Drawing sheet in the fab package.** The tool's project copy takes `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`,
-  `.kicad_dru` and the library tables, not `.kicad_wks`. The package's schematic PDF therefore uses KiCad's default
-  title block (the text variables still fill it in).
-- **An empty board fails one check** ("XYRS vs KiCad pos: same frame on the 0 parts ..."). It passes once the board
-  has a placed part. The self-test allows exactly this failure on the starter board.
-- **No JLCPCB or PCBWay assembly files.** The tool writes MacroFab's BOM and placement formats only. JLCPCB's BOM
-  has `Comment, Designator, Footprint, LCSC Part #` and its placement file `Designator, Mid X, Mid Y, Layer,
-  Rotation`, in mm. PCBWay's [BOM template](https://www.pcbway.com/img/images/pcbway/Sample_BOM_PCBWay.xlsx) has
-  `Item #, *Designator, *Qty, Manufacturer, *Mfg Part #, Description / Value, *Package/Footprint, Type, Your
-  Instructions / Notes`, and its centroid file is one per side, in mm, with the origin at the board's lower-left
-  corner seen from the top.
+- **Bezier curves in the board outline.** The Mechanical page leaves them out, and its dimensions do not count them.
 
 ## License
 

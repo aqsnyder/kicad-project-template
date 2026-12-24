@@ -1,4 +1,4 @@
-# Proves the template with real KiCad 10 and the pinned tools: makes a demo repository with
+# Proves the template with real KiCad 9, 10 and 11 and the pinned tools: makes a demo repository with
 # scripts/kicad_template.py, then runs what an adopting repository's hardware workflow runs.
 name: self-test
 
@@ -38,6 +38,14 @@ jobs:
           sed -i 's/"wire": "rgb(0, 0, 0)"/"wire": "rgb(1, 2, 3)"/' "$RUNNER_TEMP/kicad-settings/colors/Altium_Theme.json"
           if theme install; then echo "::error::theme.py replaced an edited theme"; exit 1; fi
           grep -q 'rgb(1, 2, 3)' "$RUNNER_TEMP/kicad-settings/colors/Altium_Theme.json"
+          # No kicad-cli on this machine: the newest version that has a settings folder is the one to use.
+          mkdir -p "$RUNNER_TEMP/kicad-config"/{9.0,11.0,backup}
+          KICAD_CONFIG_HOME="$RUNNER_TEMP/kicad-config" python3 "$RUNNER_TEMP/demo/hw/theme.py" list \
+            | grep -F "$RUNNER_TEMP/kicad-config/11.0/colors"
+      - name: File formats, and what the Mechanical page reads from a board file
+        run: |
+          python3 tests/check_formats.py
+          python3 tests/check_boardgeom.py
       - name: The starter board's front pages and title block are what the scripts draw
         run: |
           # --no-render: the two board views on the cover stay as they are, so this needs no KiCad.
@@ -88,13 +96,32 @@ jobs:
           refuses 'clearance constraint' \
             '(version 1)\n# fab-profile: bad\n# fab-name: Bad\n# copper-layers: 1-2\n(rule "x" (constraint clearance (min 0.1mm)))\n'
           refuses 'copper-layers' '(version 1)\n# fab-profile: bad\n# fab-name: Bad\n'
+      - name: A KICAD_CLI that names no program gets a message, not a traceback
+        env:
+          KICAD_CLI: /no/such/kicad-cli
+        run: |
+          says() {   # says COMMAND...: it must exit 2 and print an ERROR line that names the program
+            rc=0; "$@" 2> "$RUNNER_TEMP/err" || rc=$?
+            cat "$RUNNER_TEMP/err"
+            [ "$rc" = 2 ] && grep -q '^ERROR: KICAD_CLI is /no/such/kicad-cli' "$RUNNER_TEMP/err"
+          }
+          says python3 repo-files/fab.py check templates/starter-board
+          says python3 repo-files/tools/frontpages.py templates/starter-board --check
+          # new-board leaves out what needs KiCad.
+          python3 scripts/kicad_template.py new-board "$RUNNER_TEMP/demo/hw/no-kicad" --designer CI
 
-  kicad10:
+  kicad:
+    name: KiCad ${{ matrix.kicad }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # When KiCad 11 is released, move the last one to "11.0".
+        kicad: ["9.0", "10.0", "11.0.0-rc1"]
     container:
       # KiCad's official image, the same one the hardware workflow uses.
-      image: kicad/kicad:10.0-full
+      image: kicad/kicad:${{ matrix.kicad }}-full
       options: --user root
     defaults:
       run:
@@ -119,25 +146,13 @@ jobs:
         run: |
           python3 -m venv --system-site-packages "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -r repo-files/requirements-tools.txt
+          # KiCad 11 has no pcbnew module: tests/check_netclasses.py asks it through its API. Only the test needs this.
+          python3 -c 'import pcbnew' || "$RUNNER_TEMP/venv/bin/pip" install kicad-python==0.9.3
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           git config --global user.name ci
           git config --global user.email ci@example.com
           # As in the hardware workflow: the job runs as root, but the checkout belongs to the runner user.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Template files are in the current KiCad format
-        continue-on-error: true
-        run: |
-          tmp=$(mktemp -d); cp -r templates/starter-board/. "$tmp/"
-          for f in "$tmp"/*.kicad_sch; do kicad-cli sch upgrade --force "$f"; done
-          kicad-cli pcb upgrade --force "$tmp/starter-board.kicad_pcb"
-          mkdir -p "$OUT/upgraded"; cp "$tmp"/*.kicad_sch "$tmp"/starter-board.kicad_{pcb,pro} "$OUT/upgraded/"
-          for f in $(cd "$tmp" && ls *.kicad_sch) starter-board.kicad_pcb; do
-            if ! diff -q <(grep -v generator_version "templates/starter-board/$f") \
-                         <(grep -v generator_version "$tmp/$f") >/dev/null; then
-              echo "::warning file=templates/starter-board/$f::KiCad would rewrite this file; re-save it in KiCad"
-            fi
-          done
 
       - name: Make a demo repository from the template
         run: |
@@ -148,6 +163,13 @@ jobs:
           python3 "$DEMO/hw/fab.py" verify --all
           git -C "$DEMO" add -A
           git -C "$DEMO" -c user.name=ci -c user.email=ci@example.com commit -qm "Demo from the template"
+
+      - name: File formats (the template is in KiCad 9's, a new board in this KiCad's, and the scripts keep to it)
+        run: python3 tests/check_formats.py --kicad "$DEMO/hw/demo-board"
+
+      - name: What the Mechanical page reads from a KiCad 11 board
+        if: startsWith(matrix.kicad, '11')
+        run: python3 tests/check_boardgeom.py --kicad "$DEMO/hw/demo-board"
 
       - name: Part library check
         working-directory: ${{ env.DEMO }}
@@ -177,19 +199,15 @@ jobs:
           rc=0
           kicad-macrofab-bom HEAD --project-dir hw/demo-board --out "$OUT/fab/bom" 2>&1 \
             | tee "$OUT/macrofab-bom.log" || rc=1
-          kicad-fab-export HEAD --project-dir hw/demo-board --out "$OUT/fab" 2>&1 \
-            | tee "$OUT/fab-export.log" || true
-          # The starter board has no parts. kicad-fab-package 0.1.1 fails one check that needs at least one
-          # placed part ("... on the 0 parts whose origin is the pad centre"); any other FAIL fails this step.
-          grep -q '^RESULT: ' "$OUT/fab-export.log" || rc=1
-          if grep -E '^\s+FAIL ' "$OUT/fab-export.log" | grep -v 'on the 0 parts whose origin is the pad centre'; then
-            rc=1
-          fi
-          # kicad-fab-package 0.1.1 does not copy .kicad_wks files into its project copy, so its schematic PDF
-          # falls back to KiCad's default drawing sheet. Report it until the tool carries the sheet.
-          # KiCad's default sheet prints "Id: 1/4" in its own font; drawing-sheet.kicad_wks has no such field.
-          if pdftotext "$OUT/fab/docs/demo-board_v0.1_schematic.pdf" - | grep -Eq 'Id: [0-9]+/[0-9]+'; then
-            echo "::warning::fab package schematic PDF uses KiCad's default drawing sheet, not drawing-sheet.kicad_wks"
+          # The setting that kicad-fab.toml offers: also the order files of the fab the board's FAB variable names.
+          sed -i 's/^# fab = /fab = /' kicad-fab.toml
+          kicad-fab-export HEAD --project-dir hw/demo-board --out "$OUT/fab" 2>&1 | tee "$OUT/fab-export.log" || rc=1
+          ls "$OUT/fab/pcbway" || rc=1
+          # The schematic PDF must be on the board's own drawing sheet: KiCad's default sheet prints "Id: 1/4" in its
+          # own font, and drawing-sheet.kicad_wks has no such field.
+          pdftotext "$OUT/fab/docs/demo-board_v0.1_schematic.pdf" "$OUT/fab-schematic.txt" || rc=1
+          if grep -E 'Id: [0-9]+/[0-9]+' "$OUT/fab-schematic.txt"; then
+            echo "::error::the fab package's schematic PDF uses KiCad's default drawing sheet"; rc=1
           fi
           exit $rc
 
@@ -207,9 +225,7 @@ jobs:
           kicad-macrofab-bom HEAD --project-dir templates/starter-board --out "$OUT/checkout-fab/bom" 2>&1 \
             | tee "$OUT/checkout-macrofab-bom.log" || rc=1
           kicad-fab-export HEAD --project-dir templates/starter-board --out "$OUT/checkout-fab" 2>&1 \
-            | tee "$OUT/checkout-fab-export.log" || true
-          # kicad-fab-export prints RESULT only after its git calls have worked; before that it stops with ERROR.
-          grep -q '^RESULT: ' "$OUT/checkout-fab-export.log" || rc=1
+            | tee "$OUT/checkout-fab-export.log" || rc=1
           if grep -i 'dubious ownership' "$OUT"/checkout-*.log; then rc=1; fi
           exit $rc
 
@@ -279,6 +295,10 @@ jobs:
           sys.exit(0 if ok else 1)
           PY
 
+      - name: Rules KiCad did load are not reported, however many violations the board has or ignores
+        if: always()
+        run: python3 tests/check_canary.py "$DEMO/hw/demo-board"
+
       - name: Net class colours (what KiCad resolves, and a plot with the theme)
         if: always()
         run: |
@@ -296,6 +316,8 @@ jobs:
             --svg "$OUT/netcolours/netcolours.svg"
           kicad-cli sch export pdf --theme Altium_Theme -o "$OUT/schematic-altium.pdf" \
             "$DEMO/hw/demo-board/demo-board.kicad_sch"
+          # KiCad 11 has rewritten the theme by now. It must still count as installed, not as the user's own.
+          python3 "$DEMO/hw/theme.py" install
 
       - name: Front pages (new-board drew them for the demo board; KiCad's own save leaves them alone)
         if: always()
@@ -307,13 +329,19 @@ jobs:
             echo "::error::new-board left the cover without its two board views"; exit 1
           fi
           python3 "$DEMO/hw/tools/titleblock.py" "$DEMO/hw" --check
-          # Open and save every sheet as KiCad does: a later run of the script must find nothing to change.
-          saved="$RUNNER_TEMP/saved-by-kicad"; rm -rf "$saved"; cp -r "$DEMO/hw/demo-board" "$saved"
-          for f in "$saved"/*.kicad_sch; do kicad-cli sch upgrade --force "$f"; done
-          pages "$saved"
+          # kicad-cli reports success for a project with a subsheet it cannot read, so open each sheet by itself.
+          for f in "$DEMO"/hw/demo-board/*.kicad_sch; do kicad-cli sch export netlist -o "$RUNNER_TEMP/n.net" "$f"; done
+          # Open and save every sheet as KiCad does: a later run of the script must find nothing to change. kicad-cli
+          # has no command for that before KiCad 10; the KiCad 11 job shows that the sheets are as KiCad writes them
+          # for KiCad 9 (tests/check_formats.py).
+          if [ "${{ matrix.kicad }}" != 9.0 ]; then
+            saved="$RUNNER_TEMP/saved-by-kicad"; rm -rf "$saved"; cp -r "$DEMO/hw/demo-board" "$saved"
+            for f in "$saved"/*.kicad_sch; do kicad-cli sch upgrade --force "$f"; done
+            pages "$saved"
+          fi
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: self-test-output
+          name: self-test-output-${{ matrix.kicad }}
           path: ${{ env.OUT }}

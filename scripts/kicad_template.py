@@ -29,7 +29,9 @@ new-board  copies templates/starter-board to BOARD_DIR (normally REPO/hw/<board>
            the board's library tables, and draws the schematic's front pages for the new
            name (hw/tools/frontpages.py; the board views need kicad-cli). Text variables
            not given keep the template's values (edit those in a branded copy of the
-           template).
+           template). The template is in KiCad 9's file format, which KiCad 9, 10 and 11
+           open. With a kicad-cli of KiCad 10 or newer the new board's sheets and board file
+           are brought to that KiCad's format.
 
 Standard library only; Python 3.9 or newer.
 """
@@ -41,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -307,6 +310,50 @@ def write_lib_table(path, kind, entries):
         f.write('\n'.join(lines) + '\n')
 
 
+def newest_format(paths):
+    """The newest KiCad among those that wrote these files, by their (generator_version "9.0") lines. A development
+    version, 9.99, writes the next one's format. 9 when no file says it: they are older than KiCad 8's."""
+    found = []
+    for path in paths:
+        with open(path, encoding='utf-8') as f:
+            m = re.search(r'\(generator_version "(\d+)\.(\d+)', f.read())
+        if m:
+            found.append(int(m.group(1)) + (m.group(2) == '99'))
+    return max(found, default=9)
+
+
+def installed_format(dest, name):
+    """Bring the board's sheets and board file from the template's file format, KiCad 9's as it is published, to that
+    of the installed KiCad, so that the first save in KiCad changes no more than what was edited. KiCad 9 has no
+    upgrade command. The files change all together or, when anything fails, not at all. Returns a note."""
+    files = [f for f in sorted(os.listdir(dest)) if f.endswith('.kicad_sch')] + [name + '.kicad_pcb']
+    kept = 'files in KiCad %d\'s format, which later versions open too' % newest_format(
+        os.path.join(dest, f) for f in files)
+    try:
+        cli = fab.kicad_cli()
+        version = subprocess.run([cli, 'version'], capture_output=True, text=True).stdout.strip()
+        if int(version.split('.')[0]) < 10:
+            return kept
+    except (fab.FabError, OSError, ValueError):
+        return kept
+    tmp = tempfile.mkdtemp(prefix='newboard_')          # a copy: kicad-cli leaves files of its own beside a project
+    try:
+        copy = os.path.join(tmp, name)
+        shutil.copytree(dest, copy)
+        for f in files:
+            kind = 'pcb' if f.endswith('.kicad_pcb') else 'sch'
+            r = subprocess.run([cli, kind, 'upgrade', os.path.join(copy, f)], capture_output=True, text=True)
+            if r.returncode:
+                return '%s (kicad-cli %s could not upgrade %s)' % (kept, version, f)
+        for f in files:
+            shutil.copyfile(os.path.join(copy, f), os.path.join(dest, f))
+    except OSError as e:
+        return '%s (no upgrade: %s)' % (kept, e)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 'files in KiCad %s\'s format' % version.split('.')[0]
+
+
 def front_pages(dest):
     """Draw the cover, Architecture, Mechanical and Revision History pages of the board in dest for its own name,
     with the repository's hw/tools/frontpages.py when it has one, else the template's. Returns a note."""
@@ -405,9 +452,10 @@ def new_board(a):
                 os.path.relpath(lib, os.path.dirname(os.path.dirname(dest))))
     sheet = 'drawing sheet from %s' % (os.path.relpath(master_sheet) if os.path.exists(master_sheet)
                                        else 'the template')
+    fmt = installed_format(dest, name)
     pages = front_pages(dest)
-    say('Created %s: project %s, %s; %s; fab %s (%s); %s' % (
-        os.path.relpath(dest), name, note, sheet, profile.id, os.path.relpath(profile.path), pages))
+    say('Created %s: project %s, %s; %s; fab %s (%s); %s; %s' % (
+        os.path.relpath(dest), name, note, sheet, profile.id, os.path.relpath(profile.path), fmt, pages))
     say('Text variables: ' + ', '.join('%s=%s' % kv for kv in values.items()) + ', FAB=' + profile.name)
 
 

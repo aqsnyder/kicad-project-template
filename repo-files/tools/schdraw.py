@@ -1,4 +1,4 @@
-"""schdraw: redraw one KiCad 10 schematic sheet from a short script, without touching its netlist.
+"""schdraw: redraw one KiCad schematic sheet (KiCad 9, 10 or 11) from a short script, without touching its netlist.
 
     import schdraw as D
     sh = D.Sheet.load('hw/main-board/power.kicad_sch')    # keeps every part, drops the old drawing
@@ -18,6 +18,9 @@ end a pin the way the netlist says.
 A generator starts from nothing instead (a script that draws the sheets of a panel of test coupons, say):
 Sheet.new() for an empty sheet, add_symbol() for each part, then place(), wire() and the rest as above.
 
+A sheet stays in the file format it has. A new one takes the format of the project's root sheet; without a root
+sheet it is in KiCad 9's, which every later KiCad opens too (an older KiCad refuses a newer file).
+
 This is the one copy of the module: frontpages.py beside it (cover, Architecture, Mechanical, Revision History
 and the page headings) uses its parser and writer, and its CALLOUT table is the key the cover's DESIGN
 CONSIDERATIONS row shows. A design sheet keeps its top clear for the "[page] Title" heading: frontpages.CLEAR_TOP
@@ -33,8 +36,16 @@ import re
 import uuid as _uuid
 
 GRID = 1.27
-SHARE = os.environ.get('KICAD_SHARE') or ('C:/Program Files/KiCad/10.0/share/kicad' if os.name == 'nt'
-                                           else '/usr/share/kicad')
+
+
+def _share():
+    """The folder with KiCad's stock libraries: on Windows the newest installed KiCad's."""
+    installed = sorted(glob.glob('C:/Program Files/KiCad/*/share/kicad') if os.name == 'nt' else [],
+                       key=lambda d: [int(n) for n in re.findall(r'\d+', d)])
+    return installed[-1] if installed else '/usr/share/kicad'
+
+
+SHARE = os.environ.get('KICAD_SHARE') or _share()
 PAPER = {'A4': (297.0, 210.0), 'A3': (420.0, 297.0), 'A2': (594.0, 420.0)}
 MARGIN = 10.0                                   # drawing sheet border
 TITLE_BLOCK = (189.0, 44.0)                     # width, height kept clear at the bottom right, inside the border
@@ -80,6 +91,8 @@ _UNESC = {'n': '\n', 'r': '\r', 't': '\t', '\\': '\\', '"': '"'}
 
 
 def parse(text):
+    """The file as nested lists. An early KiCad 9.0 left out the "(" before filter_ratio in the teardrop settings of a
+    board: it is put back, as KiCad does."""
     stack, cur = [], []
     for tok in _TOKEN.findall(text):
         if tok == '(':
@@ -92,6 +105,9 @@ def parse(text):
         elif tok[0] == '"':
             cur.append(re.sub(r'\\(.)', lambda m: _UNESC.get(m.group(1), m.group(0)), tok[1:-1]))
         else:
+            if tok == 'filter_ratio' and cur:            # "(curved_edges no)filter_ratio 0.9)"
+                stack.append(cur)
+                cur = []
             cur.append(Sym(tok))
     assert not stack and len(cur) == 1, 'unbalanced parentheses'
     return cur[0]
@@ -185,6 +201,72 @@ def put(node, child, after=None):
 
 def drop(node, key):
     node[:] = [x for x in node if not (isinstance(x, list) and x and x[0] == key)]
+
+
+# ---------------------------------------------------------------- file formats
+KICAD9 = [S('version', Sym('20250114')), S('generator', 'eeschema'), S('generator_version', '9.0')]
+SHAPES = ('rectangle', 'polyline', 'circle', 'arc', 'bezier')
+SINCE_KICAD10 = ('in_pos_files', 'duplicate_pin_numbers_are_jumpers', 'jumper_pin_groups', 'body_styles')
+
+
+def version_of(tree):
+    """The number in a sheet's (version ...) line: 20250114 is KiCad 9, 20260306 KiCad 10, 20261130 KiCad 11."""
+    return int(first(tree, 'version')[1])
+
+
+def is_kicad9(version):
+    """Is this file version KiCad 9's or older? KiCad 10's development changed it in steps up to 20260306."""
+    return version < 20250425
+
+
+def header_beside(path):
+    """The (version ...), (generator ...) and (generator_version ...) of a new sheet at `path`: those of the root
+    sheet of the project in that folder, or KiCad 9's when there is none."""
+    for pro in glob.glob(os.path.join(os.path.dirname(os.path.abspath(path)), '*.kicad_pro')):
+        root = pro[:-len('.kicad_pro')] + '.kicad_sch'
+        if os.path.exists(root):
+            tree = parse(open(root, encoding='utf-8').read())
+            return [first(tree, k[0]) for k in KICAD9 if first(tree, k[0])]
+    return copy.deepcopy(KICAD9)
+
+
+def in_format(node, version, library=False):
+    """A node (or a whole sheet) as the KiCad of that file version writes it. The scripts here build nodes in the
+    form KiCad 10 and 11 share. KiCad 9 stops at the words it does not know, so they go; the rest is spelling,
+    and makes a sheet that KiCad 9 saves again the same file. A node in KiCad 9's form comes back as it is.
+    library: the node is part of a library symbol, where KiCad 9 writes two flags of a field without a "yes"."""
+    if not is_kicad9(version):
+        return node
+    library = library or node[0] == 'lib_symbols'
+    out = []
+    for x in node:
+        if isinstance(x, list) and x:
+            k, value = x[0], [str(v) for v in x[1:] if not isinstance(v, list)]
+            if k in SINCE_KICAD10 or (k in ('show_name', 'do_not_autoplace') and value == ['no']) \
+                    or (k == 'body_style' and value == ['1']) or (k == 'uuid' and node[0] == 'table') \
+                    or (k == 'radius' and node[0] == 'rectangle'):
+                continue
+            if k == 'uuid' and node[0] in SHAPES and not (
+                    node[0] == 'polyline' and len(find(first(node, 'pts'), 'xy')) == 2):
+                x = [k, Sym(x[1])]
+            elif k == 'power' or (library and k in ('show_name', 'do_not_autoplace')):
+                x = [k]
+            elif k == 'fill' and node[0] == 'sheet' and first(x, 'color'):
+                x = [k, first(x, 'color')[:4] + [Sym('%.4f' % float(first(x, 'color')[4]))]]
+            else:
+                x = in_format(x, version, library)
+        out.append(x)
+    if out and out[0] == 'property' and first(out, 'hide') and first(out, 'effects'):
+        hide = first(out, 'hide')
+        drop(out, 'hide')
+        first(out, 'effects').append(hide)
+    return out
+
+
+def is_hidden(prop):
+    """Is a field hidden? KiCad 9 says so inside (effects ...), KiCad 10 and 11 beside it."""
+    hide = first(prop, 'hide') or first(first(prop, 'effects') or [], 'hide')
+    return hide is not None and hide[1:] != ['no']
 
 
 # ---------------------------------------------------------------- geometry
@@ -579,10 +661,10 @@ class Sheet:
         self.path = os.path.abspath(path)
         self.uuid, self.project, self.inst_path, self.page = uuid, project, inst_path, page
         self.lib_dir = lib_dir or os.path.join(os.path.dirname(self.path), '..', 'lib', 'lib_sym')
-        self.head = [S('version', Sym('20260306')), S('generator', 'eeschema'), S('generator_version', '10.0'),
-                     S('uuid', uuid), S('paper', paper),
-                     S('title_block', S('title', title), S('date', '${RELEASE_DATE}'), S('rev', '${REVISION}'),
-                       S('company', '${COMPANY}'))]
+        self.head = header_beside(self.path) + [
+            S('uuid', uuid), S('paper', paper),
+            S('title_block', S('title', title), S('date', '${RELEASE_DATE}'), S('rev', '${REVISION}'),
+              S('company', '${COMPANY}'))]
         self.tail = [S('embedded_fonts', Sym('no'))]
         return self
 
@@ -847,8 +929,7 @@ class Sheet:
                 hide = (name == 'Value' and not value)
                 self._set_prop(part, prop, fx, fy, h, v, hide)
             else:
-                hidden = first(prop, 'hide')
-                if hidden is None or hidden[1] != 'yes':
+                if not is_hidden(prop):
                     self.warnings.append('%s: field %s is visible and was left at the part origin' % (
                         part.ref, name))
                 put(prop, S('at', part.x, part.y, 0))
@@ -859,11 +940,8 @@ class Sheet:
         drop(prop, 'hide')
         if hide:
             put(prop, S('hide', Sym('yes')), after='at')
-        eff = first(prop, 'effects')
         size = FIELD_SIZE
         put(prop, _effects(size, fh, fv))
-        if eff is not None and first(eff, 'hide'):          # KiCad 8 files kept (hide yes) inside effects
-            pass
         if not hide:
             part.texts.append((prop[2], text_box(prop[2], fx, fy, size, h, v)))
 
@@ -1304,6 +1382,7 @@ class Sheet:
             body.append(part.node)
         libs = [Sym('lib_symbols')] + [used[k] for k in sorted(used)]
         tree = [Sym('kicad_sch')] + self.head + [libs] + body + self.sheets + self.tail
+        tree = in_format(tree, version_of(tree))
         out = path or self.path
         with open(out, 'w', encoding='utf-8', newline='\n') as f:
             f.write(dump(tree) + '\n')
