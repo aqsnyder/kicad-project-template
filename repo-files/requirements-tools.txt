@@ -1,7 +1,7 @@
 # KiCad tools for this repository, pinned so every machine and CI run the same version.
 #   pip install -r hw/requirements-tools.txt
 # To upgrade, change the tags here and let CI run.
-kicad-part-importer @ git+https://github.com/aqsnyder/kicad-part-importer@5ee04a81d7e33ba3a6788da9adcb126951ab0855  # 0.2.0
-kicad-fab-package[toml] @ git+https://github.com/aqsnyder/kicad-fab-package@bf52a0f272d2f48b848c6bbb6c866b00311fa906  # 0.3.0
+kicad-part-importer @ git+https://github.com/aqsnyder/kicad-part-importer@v0.2.0
+kicad-fab-package[toml] @ git+https://github.com/aqsnyder/kicad-fab-package@v0.3.0
 # For the one-file assembly PDF and its designator check, use kicad-fab-package[toml,pdf]
 # (adds pypdf and PyMuPDF; PyMuPDF is AGPL-3.0).
