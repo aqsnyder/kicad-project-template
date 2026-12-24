@@ -100,6 +100,10 @@ start with f407a9e6 and are kept. On the root sheet a first run also removes wha
 so). Two runs give the same bytes, and the cover and the three pages are written in the order KiCad saves a
 sheet, so opening and saving them in KiCad changes nothing either.
 
+A sheet keeps the file format it has: KiCad 9's, 10's or 11's. A new sheet gets the root sheet's, because an
+older KiCad refuses a newer file. KiCad 9 writes no uuid for a table. A later KiCad gives such a table one when it
+saves the sheet, and a run then leaves that uuid as it is.
+
 On a design sheet a run writes the heading as the last item in the file, after the symbols. KiCad lists the
 unit uuids of a multi-unit part (an MCU drawn in units) in the netlist in the order its spatial index yields them; an
 item loaded before the symbols can change that order, one loaded after them does not. The order is no part of
@@ -151,8 +155,14 @@ def uuid_of(node):
     return u[1] if u else ''
 
 
+def first_cell(node):
+    """The uuid of a table's first cell: what names a table, which may have no uuid of its own."""
+    cells = D.first(node, 'cells') if node[0] == 'table' else None
+    return uuid_of(cells[1]) if cells else ''
+
+
 def is_own(node, mark=OWN):
-    return uuid_of(node).startswith(mark)
+    return uuid_of(node).startswith(mark) or first_cell(node).startswith(mark)
 
 
 # ---------------------------------------------------------------- the template's numbers (mm)
@@ -424,16 +434,16 @@ def dump_image(node):
 
 
 def sheet_text(tree):
+    tree = D.in_format(tree, D.version_of(tree))
     parts = ['(' + str(tree[0])]
     for x in tree[1:]:
         parts.append('\n\t' + (dump_image(x) if x[0] == 'image' else D.dump(x, 1)))
     return ''.join(parts) + '\n)\n'
 
 
-def new_tree(file_uuid, paper, title, comments=()):
-    return [Sym('kicad_sch'), S('version', Sym('20260306')), S('generator', 'eeschema'),
-            S('generator_version', '10.0'), S('uuid', file_uuid), S('paper', paper),
-            title_block(title, comments), S('lib_symbols')]
+def new_tree(path, file_uuid, paper, title, comments=()):
+    return [Sym('kicad_sch')] + D.header_beside(path) + [S('uuid', file_uuid), S('paper', paper),
+                                                         title_block(title, comments), S('lib_symbols')]
 
 
 _RANK = {'rectangle': 0, 'circle': 0, 'arc': 0, 'bezier': 0, 'text': 1, 'text_box': 2, 'junction': 3,
@@ -441,17 +451,27 @@ _RANK = {'rectangle': 0, 'circle': 0, 'arc': 0, 'bezier': 0, 'text': 1, 'text_bo
          'global_label': 10, 'hierarchical_label': 11, 'symbol': 13, 'sheet': 14}
 
 
-def canonical(tree):
-    """Put a sheet's drawing in the order KiCad 10 saves it: by kind of item (shapes, text, text boxes, lines,
+def canonical(tree, was=()):
+    """Put a sheet's drawing in the order KiCad saves it: by kind of item (shapes, text, text boxes, lines,
     images, tables, sheets), then by uuid. A page this tool owns is written that way, so that opening and
-    saving it in KiCad changes nothing in the file. Never used on a sheet with symbols: see append_drawn()."""
+    saving it in KiCad changes nothing in the file. Never used on a sheet with symbols: see append_drawn().
+
+    was: the tables that were on the page. KiCad 9 gives a table another uuid each time it opens the sheet, which
+    it does not write, and sorts by it: such tables keep the order they had. In a later format a table keeps the
+    uuid that KiCad gave it."""
+    place = {first_cell(x): i for i, x in enumerate(was)} if D.is_kicad9(D.version_of(tree)) else {}
+    uuids = {first_cell(x): D.first(x, 'uuid') for x in was}
+    for x in D.find(tree, 'table'):
+        if uuids.get(first_cell(x)):
+            D.put(x, uuids[first_cell(x)])
+
     def key(x):
         k = str(x[0])
         if k == 'polyline':                      # two points: a line; more: a shape
             rank = 6 if len(D.find(D.first(x, 'pts'), 'xy')) == 2 else 0
         else:
             rank = _RANK.get(k, 12)
-        return (rank, uuid_of(x))
+        return (rank, place.get(first_cell(x), len(place)), uuid_of(x))
 
     head, drawn, tail = split(tree)
     assert not any(x[0] == 'symbol' for x in drawn), 'canonical() is for pages without symbols'
@@ -526,7 +546,10 @@ def b64_chunks(data):
 
 
 def kicad_cli():
-    exe = os.environ.get('KICAD_CLI') or shutil.which('kicad-cli')
+    named = os.environ.get('KICAD_CLI')
+    exe = shutil.which(named or 'kicad-cli')
+    if named and not exe:
+        raise RuntimeError('KICAD_CLI is %s, which is not a program: correct it, or pass --no-render' % named)
     if not exe:
         def version(c):
             return [int(n) for n in re.findall(r'\d+', c.split(os.sep)[-3])]
@@ -534,7 +557,7 @@ def kicad_cli():
                 ['/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli']:
             if os.path.exists(c):
                 return c
-        raise RuntimeError('kicad-cli not found: install KiCad 10, set KICAD_CLI, or pass --no-render')
+        raise RuntimeError('kicad-cli not found: install KiCad 9 or newer, set KICAD_CLI, or pass --no-render')
     return exe
 
 
@@ -752,8 +775,7 @@ def extents(tree):
                     dx, dy = D.apply(m, cx, -cy)
                     pts.append((px + dx, py + dy))
             for p in D.find(x, 'property'):
-                hide = D.first(p, 'hide')
-                if hide is not None and hide[1] == 'yes':
+                if D.is_hidden(p):
                     continue
                 pa = D.first(p, 'at')
                 if pa is not None and p[2]:
@@ -1038,8 +1060,9 @@ def design_sheet(prj, path, name, callouts=None):
 
 
 # ---------------------------------------------------------------- the cover
-def cover(prj, content, pages, renders):
-    """The items of the cover page. pages: [(number, title)]. renders: {side: PNG bytes or None}."""
+def cover(prj, content, pages, renders, version):
+    """The items of the cover page. pages: [(number, title)]. renders: {side: PNG bytes or None}. version: the
+    root sheet's file version."""
     pg = Page(prj.scope(prj.root))
     big = dict(face=SERIF, bold=True, thickness=1, color=CRIMSON)
     pg.text('board-name', '${BOARD_NAME}', 25.4, 40.64, 11, **big)
@@ -1068,8 +1091,9 @@ def cover(prj, content, pages, renders):
     for i, (label, side) in enumerate(views):
         x, y = 26.67 + 101.6 * i, 166.37
         pg.text('view:title:%d' % i, label, x, y, 5, face=SANS, bold=True, color=BLUE)
+        # KiCad 11 keeps the stroke width of bold text without the 1.6 that bold adds
         pg.box('view:box:%d' % i, '', x, y, VIEW_BOX, VIEW_BOX, 2, 'center center', 1.905, (0, 'solid', None),
-               bold=True, thickness=0.508)
+               bold=True, thickness=0.508 if version < 20260826 else 0.3175)
         png = renders.get(side)
         if png:
             w, h = png_size(png)
@@ -1436,6 +1460,8 @@ def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
         elif kind == 'poly':
             pts = [at(p) for p in shape[1]]
             pg.line(key, pts + pts[:1], 0.35, BLACK)
+        elif kind == 'path':
+            pg.line(key, [at(p) for p in shape[1]], 0.35, BLACK)
         elif kind == 'arc':
             pg.arc(key, at(shape[1]), at(shape[2]), at(shape[3]), 0.35, BLACK)
         elif kind == 'circle':
@@ -1639,10 +1665,11 @@ def companion(prj, key, title, filename, paper, items, images=None):
         D.put(tree, S('paper', paper))
         set_title(tree, title, wrap(SOURCE_NOTE, 31.0, per_mm=0.9).split('\n'))
     else:
-        tree = new_tree(own_uuid(prj.name, 'file:' + filename), paper, title,
+        tree = new_tree(path, own_uuid(prj.name, 'file:' + filename), paper, title,
                         wrap(SOURCE_NOTE, 31.0, per_mm=0.9).split('\n'))
+    was = D.find(tree, 'table')
     tree[:] = [x for x in tree if not (isinstance(x, list) and (is_own(x) or x[0] == 'embedded_fonts'))]
-    if any(isinstance(x, list) and x[0] == 'symbol' for x in tree):         # (KiCad 10 writes no embedded_fonts)
+    if any(isinstance(x, list) and x[0] == 'symbol' for x in tree):     # (KiCad writes no embedded_fonts here)
         raise RuntimeError('%s holds components: keep them on a design sheet, this page is drawn by the tool'
                            % filename)
     if images is not None:
@@ -1651,7 +1678,7 @@ def companion(prj, key, title, filename, paper, items, images=None):
         tree[:] = [x for x in tree if not (isinstance(x, list) and uuid_of(x) in stale)]
         items = items + [kept_image(scope, k, png, box)[0] for k, png, box in images]
     insert_drawn(tree, [heading_node(scope, paper)] + items)
-    canonical(tree)
+    canonical(tree, was)
     prj.files[path] = sheet_text(tree)
 
 
@@ -1756,8 +1783,8 @@ def build(folder, content=None, render_views=True, check=False, quiet=False):
     set_title(root, COVER_TITLE, wrap(SOURCE_NOTE, 31.0, per_mm=0.9).split('\n'))
     D.put(root, S('paper', 'A3'))
     head = [x for x in root[1:] if x[0] in FIXED and x not in tail]
-    tree = [root[0]] + head + kept + cover(prj, content, pages, renders) + order + tail
-    canonical(tree)
+    tree = [root[0]] + head + kept + cover(prj, content, pages, renders, D.version_of(root)) + order + tail
+    canonical(tree, [x for x in drawn if x[0] == 'table'])
     prj.files[prj.root] = sheet_text(tree)
 
     changed = []
@@ -1801,7 +1828,7 @@ def embed_image(sheet, png, box=None, key='diagram'):
         append_drawn(tree, [node])               # a design sheet: after its symbols, see append_drawn()
     else:
         insert_drawn(tree, [node])
-        canonical(tree)                          # as build() and KiCad write the page
+        canonical(tree, D.find(tree, 'table'))   # as build() and KiCad write the page
     with io.open(sheet, 'w', encoding='utf-8', newline='\n') as f:
         f.write(sheet_text(tree))
     return rect

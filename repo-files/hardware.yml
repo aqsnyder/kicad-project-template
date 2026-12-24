@@ -45,8 +45,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      # KiCad's official image from Docker Hub. "-full" carries KiCad's 3D models for the STEP export. Change the
-      # tag to move to another KiCad release (kicad-fab-package needs KiCad 10).
+      # KiCad's official image from Docker Hub. "-full" carries KiCad's 3D models for the STEP export. Use the KiCad
+      # the boards are saved with, because an older KiCad does not open a newer one's files: 9.0-full for KiCad 9,
+      # 11.0.0-rc1-full for KiCad 11 (its release candidate; 11.0-full once KiCad 11 is released).
       image: kicad/kicad:10.0-full
       options: --user root
     defaults:
@@ -64,7 +65,7 @@ jobs:
           submodules: recursive
       - name: Install the tools
         run: |
-          # --system-site-packages lets the tools import KiCad's pcbnew module
+          # --system-site-packages lets the tools import the pcbnew module of KiCad 9 and 10
           python3 -m venv --system-site-packages "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -r hw/requirements-tools.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
@@ -94,7 +95,7 @@ jobs:
       - name: Fab check (which fabs can make each board)
         if: always()
         run: |
-          # Fails when KiCad could not load a board's rules (it gives no message of its own).
+          # Fails when KiCad could not load a board's rules (KiCad 9 and 10 give no message of their own).
           set -o pipefail
           python3 hw/fab.py check --all --markdown | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Fab packages

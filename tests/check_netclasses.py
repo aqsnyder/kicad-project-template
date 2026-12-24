@@ -4,7 +4,9 @@ usage:
   python3 tests/check_netclasses.py [--project PRO]              the class table, the colour key, the theme and the
                                                                  sample nets below; no KiCad needed
   python3 tests/check_netclasses.py --kicad BOARD_DIR            the same sample nets, asked of KiCad itself
-                                                                 (a python that imports pcbnew, i.e. KiCad's)
+                                                                 (a python that imports pcbnew, i.e. KiCad 9's or
+                                                                 10's; for KiCad 11, which has no pcbnew, one with
+                                                                 the kicad-python package)
   python3 tests/check_netclasses.py --write-sch DIR [--project PRO]
                                                                  DIR/netcolours.kicad_sch: one labelled wire per
                                                                  sample net, with a copy of the project file
@@ -20,10 +22,15 @@ What the table promises, and these checks hold it to:
   - The priorities are in the file (net settings version 5). KiCad gives a version 3 file new ones by position.
 """
 import argparse
+import glob
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -243,7 +250,8 @@ def check_theme(rep, path=THEME):
         theme = json.load(f)
     rep.check(theme['meta']['name'] == os.path.basename(path)[:-len('.json')],
               'theme meta.name %r differs from its file name' % theme['meta']['name'])
-    rep.check(theme['meta']['version'] == 5, 'theme version is %s; KiCad 10 writes 5' % theme['meta']['version'])
+    rep.check(theme['meta']['version'] == 5, 'theme version is %s; KiCad 9 and 10 write 5 and KiCad 11 raises it'
+              % theme['meta']['version'])
     # With this on, KiCad draws labels in the theme's label colour, not their net class's.
     rep.check(theme['schematic'].get('override_item_colors') is False, 'theme overrides item colours')
     return theme
@@ -252,25 +260,84 @@ def check_theme(rep, path=THEME):
 # ---------------------------------------------------------------------------------------------------------------
 # with KiCad
 
+def from_pcbnew(pcbnew, board_file):
+    """The sample nets' classes from the pcbnew module of KiCad 9 and 10: (version, {net: values})."""
+    settings = pcbnew.LoadBoard(board_file).GetDesignSettings().m_NetSettings
+    out = {}
+    for name, _ in SAMPLES:
+        nc = settings.GetEffectiveNetClass(name)
+        out[name] = {'colour': nc.GetSchematicColor().ToCSSString(), 'pcb_colour': nc.GetPcbColor().ToCSSString(),
+                     'wire_mils': round(nc.GetWireWidth() / 254.0, 3),
+                     'clearance': pcbnew.ToMM(nc.GetClearance()), 'track_width': pcbnew.ToMM(nc.GetTrackWidth()),
+                     'via_diameter': pcbnew.ToMM(nc.GetViaDiameter()), 'via_drill': pcbnew.ToMM(nc.GetViaDrill())}
+    return pcbnew.GetBuildVersion(), out
+
+
+def from_api(board_file):
+    """The same from KiCad 11, through the kicad-python package and kicad-cli's API server. The server answers for
+    the nets of the board it has loaded, so it gets a copy of the board with one short track per sample net."""
+    from kipy import KiCad
+    from kipy.errors import ApiError, ConnectionError as NoServer
+    from make_fixture import BoardText
+
+    def css(c):
+        if c is None:
+            return NO_COLOUR
+        rgb = tuple(round(v * 255) for v in (c.red, c.green, c.blue))
+        return 'rgb(%d, %d, %d)' % rgb if c.alpha == 1 else 'rgba(%d, %d, %d, %.3f)' % (rgb + (c.alpha,))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = shutil.copytree(os.path.dirname(os.path.abspath(board_file)), os.path.join(tmp, 'board'))
+        board_file = os.path.join(folder, os.path.basename(board_file))
+        board = BoardText(board_file)
+        for i, (name, _) in enumerate(SAMPLES):
+            board.track(name, i, -20, i, -19, 0.2)
+        board.save()
+        socket = os.path.join(tmp, 'api.sock')
+        server = subprocess.Popen([os.environ.get('KICAD_CLI', 'kicad-cli'), 'api-server', '--socket', socket,
+                                   board_file], stdout=subprocess.DEVNULL)
+        try:
+            for wait in range(150):                      # it answers once it has loaded the board
+                try:
+                    kicad = KiCad(socket_path='ipc://' + socket, timeout_ms=20000)
+                    loaded = kicad.get_board()
+                    break
+                except (ApiError, NoServer):
+                    if wait == 149 or server.poll() is not None:
+                        raise
+                    time.sleep(0.2)
+            out = {}
+            for name, nc in loaded.get_netclass_for_nets(loaded.get_nets()).items():
+                out[name] = {'colour': css(nc.schematic_color), 'pcb_colour': css(nc.board_color),
+                             'wire_mils': round(nc.wire_width / 25400.0, 3), 'clearance': nc.clearance / 1e6,
+                             'track_width': nc.track_width / 1e6, 'via_diameter': nc.via_diameter / 1e6,
+                             'via_drill': nc.via_drill / 1e6}
+            return str(kicad.get_version()), out
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def check_kicad(board_dir, rep):
-    import glob
-    import pcbnew
     pro = glob.glob(os.path.join(board_dir, '*.kicad_pro'))[0]
     ns = load_project(pro)
-    board = pcbnew.LoadBoard(pro[:-len('.kicad_pro')] + '.kicad_pcb')
-    settings = board.GetDesignSettings().m_NetSettings
+    board_file = pro[:-len('.kicad_pro')] + '.kicad_pcb'
+    try:
+        import pcbnew
+    except ImportError:
+        version, nets = from_api(board_file)
+    else:
+        version, nets = from_pcbnew(pcbnew, board_file)
     for name, want in SAMPLES:
-        nc = settings.GetEffectiveNetClass(name)
         exp = expected(ns, want)
         exp = dict(exp, colour=exp['colour'] or NO_COLOUR, pcb_colour=exp['pcb_colour'] or NO_COLOUR)
-        got = {'colour': nc.GetSchematicColor().ToCSSString(), 'pcb_colour': nc.GetPcbColor().ToCSSString(),
-               'wire_mils': round(nc.GetWireWidth() / 254.0, 3),
-               'clearance': pcbnew.ToMM(nc.GetClearance()), 'track_width': pcbnew.ToMM(nc.GetTrackWidth()),
-               'via_diameter': pcbnew.ToMM(nc.GetViaDiameter()), 'via_drill': pcbnew.ToMM(nc.GetViaDrill())}
+        got = nets.get(name)
+        if not rep.check(got is not None, 'KiCad does not know the net %s' % name):
+            continue
         diff = {k: (got[k], exp[k]) for k in exp if got[k] != exp[k]}
-        rep.check(not diff, 'KiCad: net %-22s (%s) %s' % (
-            name, nc.GetName(), ', '.join('%s is %s, expected %s' % (k, g, e) for k, (g, e) in diff.items())))
-    print('KiCad %s resolved %d sample nets of %s' % (pcbnew.GetBuildVersion(), len(SAMPLES), os.path.basename(pro)))
+        rep.check(not diff, 'KiCad: net %-22s %s' % (
+            name, ', '.join('%s is %s, expected %s' % (k, g, e) for k, (g, e) in diff.items())))
+    print('KiCad %s resolved %d sample nets of %s' % (version, len(SAMPLES), os.path.basename(pro)))
 
 
 def plotted(samples=SAMPLES):
@@ -287,7 +354,7 @@ def write_sch(out_dir, project):
     with open(os.path.join(out_dir, 'netcolours.kicad_pro'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(data, f, indent=2)
         f.write('\n')
-    out = ['(kicad_sch', '\t(version 20260306)', '\t(generator "eeschema")', '\t(generator_version "10.0")',
+    out = ['(kicad_sch', '\t(version 20250114)', '\t(generator "eeschema")', '\t(generator_version "9.0")',
            '\t(uuid "%s")' % uuid.uuid4(), '\t(paper "A4" portrait)', '\t(lib_symbols)']
     for i, (name, _) in enumerate(plotted()):
         y = Y0 + i * PITCH
@@ -332,7 +399,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--project', default=PROJECT, help='the .kicad_pro to check (default: the starter board)')
     g = p.add_mutually_exclusive_group()
-    g.add_argument('--kicad', metavar='BOARD_DIR', help='ask KiCad for the sample nets of this board (needs pcbnew)')
+    g.add_argument('--kicad', metavar='BOARD_DIR', help='ask KiCad for the sample nets of this board')
     g.add_argument('--write-sch', metavar='DIR', help='write the sample-net schematic there')
     g.add_argument('--svg', metavar='FILE', help='check kicad-cli\'s plot of the sample-net schematic')
     a = p.parse_args(argv)

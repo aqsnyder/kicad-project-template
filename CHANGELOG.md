@@ -2,9 +2,33 @@
 
 ## Unreleased
 
+- **KiCad 9, 10 and 11.** The template, its scripts and both workflows now work with all three, tested with 9.0.9,
+  10.0.9 and 11.0.0 RC1. The self-test runs its KiCad job in each version's image.
+  - **The starter board is in KiCad 9's file format,** so KiCad 9 opens it too. `new-board` upgrades the new board to
+    the format of the installed KiCad 10 or 11, all files or none, and says which format the files have.
+  - **`frontpages.py` and `schdraw.py` write a sheet in the format of its project,** because KiCad 9 refuses KiCad
+    10's. A sheet for a KiCad 9 board can take symbols from KiCad 10's and 11's libraries.
+  - **Fix: `fab.py check` reported `RULES NOT LOADED` for rules that KiCad had loaded:** on KiCad 11 for every board,
+    and on KiCad 10 for a board that ignores text heights or has 199 or more texts that are too small. The canary is
+    now a failed assertion, which only custom rules make, so no other violation or setting of the board hides it.
+  - **`fab.py check` shows KiCad 11's message** about a rules file that it refuses, beside `RULES NOT LOADED`.
+  - **`theme.py` finds the KiCad version itself:** the installed `kicad-cli`'s, else the newest settings folder. A theme
+    that KiCad 11 has rewritten in its own format still counts as installed.
+  - **The Mechanical page** reads the board files of all three, with rounded corners, scaled footprints and ellipses.
+  - **The self-test runs without the `pcbnew` module,** which KiCad 11 no longer has: `tests/make_fixture.py` writes
+    its items into the board file, and `tests/check_netclasses.py --kicad` asks KiCad 11 through `kicad-cli
+    api-server`. New: `tests/check_formats.py`, `tests/check_boardgeom.py` and `tests/check_canary.py`.
+- **`__pycache__/` is ignored by git in new repositories.** Python makes one in `hw/` and `hw/tools/` when the scripts
+  run. Existing repositories add the line to their `.gitignore` by hand.
+- **Fix: `fab.py check` with a `KICAD_CLI` that names no program** says so. It ended in a Python traceback.
+- **kicad-part-importer 0.2.0 and kicad-fab-package 0.3.0.** Both work with KiCad 9, 10 and 11. The fab package's
+  schematic PDF now has the board's own drawing sheet, a board without parts passes, and `--fab` (or `fab` in
+  `kicad-fab.toml`) adds the order files of PCBWay, Fumax or JLCPCB. These were the README's known gaps, and the
+  self-test no longer makes exceptions for them.
+- **`meta/info.html`,** which KiCad shows for the template, names the real fab rules (PCBWay standard) and `fab.py`.
 - **Library 3D models in the fab package.** `kicad-fab.toml` sets `library_dir = "../lib"` and
-  `library_model_paths = ["3d_models"]`, and the pinned kicad-fab-package is 0.1.1, which takes a library from a
-  folder of the repository (before: submodules only). The package's STEP now has every library part, and
+  `library_model_paths = ["3d_models"]`, and the pinned kicad-fab-package takes a library from a folder of the
+  repository (since 0.1.1; before: submodules only). The package's STEP now has every library part, and
   kicad-fab-export no longer fails "STEP: every placed part with a model entry gets a model" on boards with `hw/lib`
   parts. 0.1.1 also measures round outlines correctly ("STEP: origin = XYRS corner" failed on them). `update-repo`
   leaves `kicad-fab.toml` and `hw/requirements-tools.txt` alone, so an existing repository adds the two lines and the
@@ -20,9 +44,6 @@
   layer, `4-6` for JLCPCB 4-6 layer). `fab.py check` shows `n/a (N layers)` for a fab outside its range instead of
   the `ok` a 4-layer board used to get under `jlcpcb-2layer`, and `set` prints a note. `check` covers DRC geometry
   and layer count, not thickness or stackup. The self-test adds a 4-layer fixture board.
-- **README:** the known gaps now give PCBWay's real BOM and centroid formats (the ones listed were JLCPCB's), say that
-  a placed part with a model in `hw/lib` fails kicad-fab-export, and add that an outline drawn as one `gr_circle`
-  fails the STEP origin check.
 - **Altium-style colour theme.** `themes/Altium_Theme.json` is a KiCad colour theme for the schematic and board
   editors. KiCad reads themes from the user's settings folder only, so `hw/theme.py` (copied into each repository,
   with the theme in `hw/themes/`) installs it: `list` shows whether a machine has it, and `install` copies it,
@@ -49,7 +70,7 @@
   `update-repo` stops at a copy that was edited in the repository unless `--force` is given.
 - **Fix: `fab.py` picks the newest KiCad on Windows.** With KiCad 9 and 10 both installed and no `kicad-cli` on
   the path it took KiCad 9, which cannot load a KiCad 10 board.
-- **Self-test:** `tests/check_netclasses.py` checks the class table, the colour key, and that KiCad 10 resolves
+- **Self-test:** `tests/check_netclasses.py` checks the class table, the colour key, and that KiCad resolves
   and plots some forty sample net names as the table says, with the theme installed by `theme.py`. The front
   pages are checked on the starter board and on a board made by `new-board`, also after KiCad saves each sheet.
   `update-repo` and `check_copies.py` are run on a repository with an edited copy and with an older one.
@@ -61,6 +82,10 @@ differs. If the repository changed `hw/fab.py` or a profile itself, move that in
 `python3 hw/fab.py set <profile> <board>` for each board so its rules match the profile again, and
 `python3 hw/theme.py install` on each machine. A profile of your own needs a `# copper-layers:` line, or `fab.py`
 refuses it.
+
+A repository made from an earlier copy of this template: run `update-repo <repository>`, change the two pins in
+`hw/requirements-tools.txt`, and compare `.github/workflows/hardware.yml` with `repo-files/hardware.yml`. Its boards
+stay in the format they have. To work with KiCad 9 or 11, change the image in the workflow.
 
 A board that exists keeps its own net classes. To give it the coloured ones, close it in KiCad and copy the
 `net_settings` object from `templates/starter-board/starter-board.kicad_pro` into its `.kicad_pro`, keeping any

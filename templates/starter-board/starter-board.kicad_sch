@@ -1,7 +1,7 @@
 (kicad_sch
-	(version 20260306)
+	(version 20250114)
 	(generator "eeschema")
-	(generator_version "10.0")
+	(generator_version "9.0")
 	(uuid "1ce4ebce-71d2-487d-9faf-452668e687eb")
 	(paper "A3")
 	(title_block
@@ -2003,13 +2003,11 @@
 			(type solid)
 		)
 		(fill
-			(color 0 0 0 0)
+			(color 0 0 0 0.0000)
 		)
 		(uuid "f407a9e5-118b-5f06-8a20-9e85c817f273")
 		(property "Sheetname" "Mechanical"
 			(at -43.18 16.7509 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Times New Roman")
@@ -2022,8 +2020,6 @@
 		)
 		(property "Sheetfile" "mechanical.kicad_sch"
 			(at -41.91 19.05 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Arial")
@@ -2052,13 +2048,11 @@
 			(type solid)
 		)
 		(fill
-			(color 0 0 0 0)
+			(color 0 0 0 0.0000)
 		)
 		(uuid "f407a9e5-1f18-5718-87b6-b80a0e3e41f2")
 		(property "Sheetname" "Architecture"
 			(at -43.18 5.3209 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Times New Roman")
@@ -2071,8 +2065,6 @@
 		)
 		(property "Sheetfile" "architecture.kicad_sch"
 			(at -41.91 7.62 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Arial")
@@ -2101,13 +2093,11 @@
 			(type solid)
 		)
 		(fill
-			(color 0 0 0 0)
+			(color 0 0 0 0.0000)
 		)
 		(uuid "f407a9e5-353c-5e6b-b5b7-1a763e089ed4")
 		(property "Sheetname" "Revision History"
 			(at -43.18 28.1809 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Times New Roman")
@@ -2120,8 +2110,6 @@
 		)
 		(property "Sheetfile" "revision_history.kicad_sch"
 			(at -41.91 30.48 0)
-			(show_name no)
-			(do_not_autoplace no)
 			(effects
 				(font
 					(face "Arial")
@@ -2143,4 +2131,5 @@
 			(page "1")
 		)
 	)
+	(embedded_fonts no)
 )
