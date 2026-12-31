@@ -21,16 +21,18 @@
 - **The Mechanical page of a board with many layers, holes or connectors:**
   - **Fix: the table of holes and connectors left out the rows that found no room.** It did not count the note under it.
     When the table moves to the left of the title block, the outline's frame now ends higher to make room for it.
-  - **Fix: the stackup table ran into the title block** from twelve copper layers on, under five ordering notes. Its rows
-    get lower instead, and `frontpages.py` prints a note if that isn't enough.
-  - **Fix: a table's row was too low for a long text variable** (`${FAB}` in the revision history, say), which KiCad breaks
-    into two lines. The row now has the height that the variable's value needs.
+  - **Fix: the stackup table ran into the title block** from twelve copper layers on, under five ordering notes. Its
+    rows get lower instead, and `frontpages.py` prints a note if that isn't enough.
+  - **Fix: a table's row was too low for a long text variable** (`${FAB}` in the revision history, say), which KiCad
+    breaks into two lines. The row now has the height that the variable's value needs.
   - **Names on the outline drawing** go to the first place that is clear of the outline, of the frames and holes, and of
     the other names.
 - **`schdraw.py` finds more overlaps:** text over a power symbol, a wire that touches a power symbol it isn't joined to,
   and text over the frame of a block. Two false warnings are gone: two pins stacked on one point no longer make a wire
   past them a "four-way junction", and a wire that leaves an LED straight at its pin, beside the arrows, no longer goes
   "through a symbol". New: `tests/check_pages.py`.
+- **An architecture drawing can have the board's own net classes:** `Diagram.line_class('dsi', 'rgb(0, 100, 160)', 'DSI:
+  100 ohm pairs')` adds a kind of line with the class's colour and its line in the legend.
 - **`__pycache__/` is ignored by git in new repositories.** Python makes one in `hw/` and `hw/tools/` when the scripts
   run. Existing repositories add the line to their `.gitignore` by hand.
 - **Fix: `fab.py check` with a `KICAD_CLI` that names no program** says so. It ended in a Python traceback.

@@ -4,8 +4,9 @@ usage: python3 tests/check_pages.py
 
 The Mechanical page: a board with twelve copper layers and fifteen holes and connectors gets a table with all of them, a
 stackup table that ends above the title block, and names that lie clear of the lines around them. A table's row is as
-high as the value of the text variable in it needs. And schdraw.py's lint: a sheet for each overlap that it finds, and
-the same sheet without that overlap, which gives no warning.
+high as the value of the text variable in it needs. An architecture drawing with a line class of the board's own. And
+schdraw.py's lint: a sheet for each overlap that it finds, and the same sheet without that overlap, which gives no
+warning.
 Exits 1 on any difference.
 """
 import json
@@ -17,6 +18,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, 'repo-files', 'tools')]
+import archdiagram  # noqa: E402
 import frontpages as F  # noqa: E402
 import schdraw as D  # noqa: E402
 from check_boardgeom import footprint, pad  # noqa: E402
@@ -137,6 +139,18 @@ def check_rows(rep):
                   (texts, heights))
     texts, _ = F.Page('x', {}).cells((22.0,), [[long]])
     rep.check('\n' in texts[0][0] and texts[0][0].replace('\n', ' ') == long, 'a plain text is wrapped by the script')
+
+
+def check_line_class(rep):
+    d = archdiagram.Diagram('x', 'Test', 200, 100)
+    d.line_class('lvds', 'rgb(1, 100, 160)', 'LVDS: pairs')
+    a, b = d.block('A', 10, 10, 40, 'Source'), d.block('B', 100, 10, 40, 'Sink')
+    d.line('lvds', [a.R(), b.L()], label={'s': 'OUT', 'at': 'above'})
+    d.legend(10, 40, 80)
+    svg = d.render()
+    rep.check(not d.issues and svg.count('#0164A0') >= 4 and 'LVDS: pairs' in svg and 'lvds' not in archdiagram.LINES,
+              'an architecture drawing takes a line class of the board\'s own, with its colour and a line in the '
+              'legend', d.issues or svg.count('#0164A0'))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -262,6 +276,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         check_mechanical(tmp, rep)
         check_rows(rep)
+        check_line_class(rep)
         check_lint(tmp, rep)
     sys.exit(1 if rep.bad else 0)
 

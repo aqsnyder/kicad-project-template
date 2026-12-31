@@ -324,7 +324,8 @@ Date, Revision, Sheet Path, Reviewer, Size and Sheet, with the logo in a box on 
 
 **An architecture drawing** is a block diagram generated from a description, a Python file in
 `hw/<board>/architecture/`: regions, blocks and lines placed in millimetres. `hw/tools/archdiagram.py` measures
-the text, draws arrowheads, labels and the legend in the net class colours, and checks the layout.
+the text, draws arrowheads, labels and the legend in the net class colours, and checks the layout. A net class that a
+board has added gets its line with `Diagram.line_class()`.
 `hw/tools/example_architecture.py` is a drawing to start from; its first lines say how. `frontpages.py` renders the
 description and embeds the picture again whenever it changes. That step turns the SVG into PNGs with headless Edge
 or Chrome, and the text is measured with Arial Narrow or Liberation Sans Narrow; nothing else needs either. The
