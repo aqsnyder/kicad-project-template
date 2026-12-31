@@ -18,6 +18,19 @@
   - **The self-test runs without the `pcbnew` module,** which KiCad 11 no longer has: `tests/make_fixture.py` writes
     its items into the board file, and `tests/check_netclasses.py --kicad` asks KiCad 11 through `kicad-cli
     api-server`. New: `tests/check_formats.py`, `tests/check_boardgeom.py` and `tests/check_canary.py`.
+- **The Mechanical page of a board with many layers, holes or connectors:**
+  - **Fix: the table of holes and connectors left out the rows that found no room.** It did not count the note under it.
+    When the table moves to the left of the title block, the outline's frame now ends higher to make room for it.
+  - **Fix: the stackup table ran into the title block** from twelve copper layers on, under five ordering notes. Its rows
+    get lower instead, and `frontpages.py` prints a note if that isn't enough.
+  - **Fix: a table's row was too low for a long text variable** (`${FAB}` in the revision history, say), which KiCad breaks
+    into two lines. The row now has the height that the variable's value needs.
+  - **Names on the outline drawing** go to the first place that is clear of the outline, of the frames and holes, and of
+    the other names.
+- **`schdraw.py` finds more overlaps:** text over a power symbol, a wire that touches a power symbol it isn't joined to,
+  and text over the frame of a block. Two false warnings are gone: two pins stacked on one point no longer make a wire
+  past them a "four-way junction", and a wire that leaves an LED straight at its pin, beside the arrows, no longer goes
+  "through a symbol". New: `tests/check_pages.py`.
 - **`__pycache__/` is ignored by git in new repositories.** Python makes one in `hw/` and `hw/tools/` when the scripts
   run. Existing repositories add the line to their `.gitignore` by hand.
 - **Fix: `fab.py check` with a `KICAD_CLI` that names no program** says so. It ended in a Python traceback.

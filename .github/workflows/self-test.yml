@@ -46,6 +46,8 @@ jobs:
         run: |
           python3 tests/check_formats.py
           python3 tests/check_boardgeom.py
+      - name: The Mechanical page of a crowded board, and the warnings about overlaps on a sheet
+        run: python3 tests/check_pages.py
       - name: The starter board's front pages and title block are what the scripts draw
         run: |
           # --no-render: the two board views on the cover stay as they are, so this needs no KiCad.

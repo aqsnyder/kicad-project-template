@@ -474,8 +474,10 @@ back with a board rule in place, and checks that each profile finds exactly its 
 and shows `n/a` on the layer count it does not cover (`tests/check_fixture.py`). `tests/check_formats.py` checks that
 the template's files are in KiCad 9's format, that a new board is in the running KiCad's, and that a sheet drawn by
 `schdraw.py` is in its project's. `tests/check_boardgeom.py` compares what the Mechanical page reads from a board with
-KiCad 11's own figures. `tests/check_canary.py` checks that `fab.py check` tells a rules file that KiCad loaded from one
-it did not, on a board with more violations than KiCad reports.
+KiCad 11's own figures. `tests/check_pages.py` checks that this page stays clear of its title block on a board with
+twelve layers and fifteen holes and connectors, and that `schdraw.py` warns about an overlap where there is one and only
+there. `tests/check_canary.py` checks that `fab.py check` tells a rules file that KiCad loaded from one it did not, on a
+board with more violations than KiCad reports.
 
 ## Known gaps
 
