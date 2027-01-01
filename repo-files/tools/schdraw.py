@@ -500,6 +500,17 @@ class Part:
                     R(self.x + max(p[0] for p in c)), R(self.y + max(p[1] for p in c)))
         self.texts = []                          # (string, box) of the visible fields, for the overlap check
 
+    def leaves(self, a, b):
+        """True for a wire that starts at a pin of this part and runs straight away from it. An LED's arrows reach past
+        the ends of its pins, so such a wire can lie in the part's box and still cross nothing."""
+        for p in self.pins.values():
+            ox, oy = p['out']
+            for u, v in ((a, b), (b, a)):
+                dx, dy = v[0] - u[0], v[1] - u[1]
+                if u == p['at'] and dx * oy == dy * ox and dx * ox + dy * oy > 0:
+                    return True
+        return False
+
     def _find(self, key):
         key = str(key)
         if key in self.pins:
@@ -1207,8 +1218,8 @@ class Sheet:
         """Split wires where something connects in their middle, merge straight runs, find the junctions."""
         pin_pts = {}
         for part in self.parts:
-            for p in part.pins.values():
-                pin_pts[p['at']] = pin_pts.get(p['at'], 0) + 1
+            for at in {p['at'] for p in part.pins.values()}:      # pins stacked on one another count as one
+                pin_pts[at] = pin_pts.get(at, 0) + 1
         segs = {(min(a, b), max(a, b)) for a, b in self.segs}
         cut = set(pin_pts) | self.extra_junctions
         for a, b in segs:
@@ -1290,12 +1301,37 @@ class Sheet:
             for p2, b2 in bodies[i + 1:]:
                 if hit(b1, b2, 0.05):
                     out.append('symbols overlap: %s and %s' % (p1.ref, p2.ref))
+        # power symbols: no text on them, and no wire at them but the one on their pin (a tip that touches another
+        # net's wire looks like a joint)
+        for part in self.parts:
+            if not part.power or first(part.node, 'lib_id')[1] == 'power:PWR_FLAG':
+                continue
+            value = next(p[2] for p in find(part.node, 'property') if p[1] == 'Value')
+            what_at = 'the power symbol %s at (%.2f, %.2f)' % (value, part.x, part.y)
+            for o, what, tb in texts:
+                if o is not part and hit(part.box, tb, eps):
+                    out.append('text over a power symbol: %s on %s' % (what, what_at))
+            pin = P((part.x, part.y))
+            x0, y0, x1, y1 = part.box
+            for a, b in pieces:
+                if (a[0] == b[0] == pin[0] and a[1] <= pin[1] <= b[1]) or \
+                        (a[1] == b[1] == pin[1] and a[0] <= pin[0] <= b[0]):
+                    continue                     # it is on the pin
+                if a[0] <= x1 + 0.01 and x0 - 0.01 <= b[0] and a[1] <= y1 + 0.01 and y0 - 0.01 <= b[1]:
+                    out.append('wire at a power symbol: %s to %s touches %s' % (a, b, what_at))
+        for title, (x0, y0, x1, y1) in self.frames:
+            for o, what, tb in texts:
+                across = tb[0] + eps < x1 and x0 < tb[2] - eps and any(tb[1] + eps < y < tb[3] - eps for y in (y0, y1))
+                down = tb[1] + eps < y1 and y0 < tb[3] - eps and any(tb[0] + eps < x < tb[2] - eps for x in (x0, x1))
+                if across or down:
+                    out.append('text over the frame of a block: %s on %s near %s' % (what, title, fmt_box(tb)))
         for a, b in pieces:
             seg = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
             for part, box in bodies:
                 inner = (box[0] + 0.2, box[1] + 0.2, box[2] - 0.2, box[3] - 0.2)
                 if inner[0] < inner[2] and inner[1] < inner[3] and \
-                        seg[0] < inner[2] and inner[0] < seg[2] and seg[1] < inner[3] and inner[1] < seg[3]:
+                        seg[0] < inner[2] and inner[0] < seg[2] and seg[1] < inner[3] and inner[1] < seg[3] and \
+                        not part.leaves(a, b):
                     out.append('wire through a symbol: %s to %s crosses %s' % (a, b, part.ref))
             for o, what, tb in texts:
                 if what.startswith(('text box', 'callout')):

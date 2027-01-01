@@ -271,6 +271,11 @@ def lines_of(value):
     return '\n'.join(value) if isinstance(value, (list, tuple)) else str(value)
 
 
+def expand(text, variables):
+    """`text` with the project's text variables written out. One that the project lacks stays as it is."""
+    return re.sub(r'\$\{(\w+)\}', lambda m: str(variables.get(m.group(1), m.group(0))), text)
+
+
 def wrap(text, width, size=1.27, per_mm=None):
     """Break `text` at spaces so every line fits `width` mm; an item that starts with '- ' hangs by two spaces.
 
@@ -311,8 +316,9 @@ def text_height(text, size=1.27):
 class Page:
     """The items this tool draws on one sheet. Every item has a name; its uuid follows from the name."""
 
-    def __init__(self, scope):
+    def __init__(self, scope, variables=None):
         self.scope, self.items, self.keys = scope, [], set()
+        self.variables = variables or {}         # the project's text variables, for the height of a table's row
 
     def uid(self, key, mark=OWN):
         assert key not in self.keys, 'two items are named %r on %s' % (key, self.scope)
@@ -365,13 +371,27 @@ class Page:
         node += [S('uuid', self.uid(key, mark)), [Sym('data')] + list(chunks)]
         self.items.append(node)
 
+    def cells(self, widths, rows, size=1.27, wrap_cols=True, row_h=3.81):
+        """The texts of a table, wrapped to their columns, and the heights of its rows. A cell with a text variable
+        is wrapped by KiCad instead, which knows the value; its row is as high as that value needs."""
+        margin, pitch = 0.9525, size * 1.62
+        texts, heights = [], []
+        for row in rows:
+            texts.append([])
+            lines = 1
+            for c, w in zip(row, widths):
+                s, value = str(c), expand(str(c), self.variables)
+                shown = wrap(value, w - 2 * margin, size) if wrap_cols else value
+                lines = max(lines, 1 + shown.count('\n'))
+                texts[-1].append(shown if value == s else s)
+            heights.append(D.R(row_h + pitch * (lines - 1)))
+        return texts, heights
+
     def table(self, key, x, y, widths, rows, size=1.27, wrap_cols=True, row_h=3.81):
         """A KiCad table with a bold header row. Returns its height. Cells are wrapped to their column here;
         row_h is the height of a one-line row."""
-        margin, pitch = 0.9525, size * 1.62
-        cells_text = [[wrap(str(c), w - 2 * margin, size) if wrap_cols else str(c) for c, w in zip(row, widths)]
-                      for row in rows]
-        heights = [D.R(row_h + pitch * max(c.count('\n') for c in row)) for row in cells_text]
+        margin = 0.9525
+        cells_text, heights = self.cells(widths, rows, size, wrap_cols, row_h)
         cells = [Sym('cells')]
         cy = y
         for r, row in enumerate(cells_text):
@@ -626,6 +646,11 @@ class Project:
         return [(name, colours[name], [p['pattern'] for p in ns.get('netclass_patterns') or []
                                        if p.get('netclass') == name])
                 for _, _, name in order if name in colours]
+
+    def variables(self):
+        """{name: value} of the project's text variables; the title block's own have their defaults."""
+        pro = json.load(io.open(self.pro, encoding='utf-8'))
+        return dict(TEXT_VARS, **pro.get('text_variables') or {})
 
     def text_variables(self):
         """Add the title block's variables that the project lacks. Returns the names added. A project file that
@@ -1417,15 +1442,35 @@ def scale_name(s):
     return '%g:1' % s if s >= 1 else '1:%g' % round(1 / s, 2)
 
 
-def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
-    """The board outline in the box (x0, y0)-(x1, y1), top view, with its two overall dimensions, the mounting
-    holes and the connectors; on a panel also two of its rails and its tabs. extra: references to draw besides
-    J<n>; labels: {reference: a name to write over the board's top edge in place of the reference, or [that
-    name, what to call the part in the table]}. Returns (scale, [table rows])."""
-    bx0, by0, bx1, by1 = board.bbox
-    bw, bh = bx1 - bx0, by1 - by0
-    rails, tabs = board.rails(), board.tabs()
+def crosses(points, box):
+    """Does the line through the points touch the box (x0, y0, x1, y1)?"""
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        t0, t1 = 0.0, 1.0                        # the part of this piece that lies in the box so far
+        for a, d, low, high in ((ax, bx - ax, box[0], box[2]), (ay, by - ay, box[1], box[3])):
+            if abs(d) < 1e-9:
+                if not low <= a <= high:
+                    t0, t1 = 1.0, 0.0
+            else:
+                t0, t1 = max(t0, min((low - a) / d, (high - a) / d)), min(t1, max((low - a) / d, (high - a) / d))
+        if t0 <= t1:
+            return True
+    return False
+
+
+def traced(shape):
+    """The points along a shape of the outline, back to the first one if it is closed."""
+    if shape[0] == 'circle':
+        (cx, cy), r = shape[1], shape[2]
+        return [(cx + r * math.cos(k * math.pi / 18), cy + r * math.sin(k * math.pi / 18)) for k in range(37)]
+    points = list(boardgeom.shape_points(shape))
+    return points + points[:1] if shape[0] == 'poly' else points
+
+
+def outline_room(board, labels):
+    """What the outline drawing needs around the board: (left, right, above, below) in mm, with the dimensions, the
+    names over the top edge and the notes under the drawing; and those notes."""
     left, below, pad = 14.0, 13.0, 5.0            # room for the two dimensions and around the drawing
+    rails, tabs = board.rails(), board.tabs()
     right = 14.0 if rails else 0.0                # ... for a panel's rail dimension
     above = 4.0 if labels else 0.0                # ... for the names over the top edge
     notes = []                                    # ... and for a line or two under the drawing
@@ -1436,10 +1481,29 @@ def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
     if tabs:
         notes.append('Red: %d tabs with stamp holes (%s to %s).' % (len(tabs), tabs[0].ref, tabs[-1].ref))
     below += 3.0 * len(notes) + (2.0 if notes else 0.0)
-    s = next((v for v in SCALES if bw * v <= x1 - x0 - left - right - 2 * pad
-              and bh * v <= y1 - y0 - below - above - 2 * pad), SCALES[-1])
-    ox = x0 + left + pad + (x1 - x0 - left - right - 2 * pad - bw * s) / 2
-    oy = y0 + above + pad + (y1 - y0 - below - above - 2 * pad - bh * s) / 2
+    return (left + pad, right + pad, above + pad, below + pad), notes
+
+
+def outline_scale(board, labels, w, h):
+    """The scale at which the outline drawing fits a box of w x h mm."""
+    (left, right, above, below), _ = outline_room(board, labels)
+    bx0, by0, bx1, by1 = board.bbox
+    return next((v for v in SCALES if (bx1 - bx0) * v <= w - left - right and (by1 - by0) * v <= h - above - below),
+                SCALES[-1])
+
+
+def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
+    """The board outline in the box (x0, y0)-(x1, y1), top view, with its two overall dimensions, the mounting
+    holes and the connectors; on a panel also two of its rails and its tabs. extra: references to draw besides
+    J<n>; labels: {reference: a name to write over the board's top edge in place of the reference, or [that
+    name, what to call the part in the table]}. Returns (scale, [table rows])."""
+    bx0, by0, bx1, by1 = board.bbox
+    bw, bh = bx1 - bx0, by1 - by0
+    rails, tabs = board.rails(), board.tabs()
+    (left, right, above, below), notes = outline_room(board, labels)
+    s = outline_scale(board, labels, x1 - x0, y1 - y0)
+    ox = x0 + left + (x1 - x0 - left - right - bw * s) / 2
+    oy = y0 + above + (y1 - y0 - below - above - bh * s) / 2
     for i, line in enumerate(notes):
         pg.text('outline:note:%d' % i, line, x0 + 2.0, y1 - 2.0 - 3.0 * (len(notes) - 1 - i), 1.27, 'left bottom',
                 color=D.SUBHEAD['color'])
@@ -1469,38 +1533,58 @@ def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
             pg.circle(key, c[0], c[1], shape[2] * s, 0.35, BLACK)
     grey, pale, rows = (96, 96, 96), (160, 160, 160), []
     parts = board.connectors(extra)
-    under = [at(f.box[:2]) + at(f.box[2:]) for f in parts if f.side == 'bottom']
+    drawn = []                                   # the lines that a name keeps clear of, besides the outline
+    edge = [[at(p) for p in traced(shape)] for shape in board.outline]
+    for f in parts:
+        (ax, ay), (bx, by) = at(f.box[:2]), at(f.box[2:])
+        drawn.append([(ax, ay), (bx, ay), (bx, by), (ax, by), (ax, ay)])
+    for f in board.holes():
+        c, r = at((f.x, f.y)), max(f.drill, 0.3) * s / 2
+        drawn += [[(c[0] - r - 1.0, c[1]), (c[0] + r + 1.0, c[1])], [(c[0], c[1] - r - 1.0), (c[0], c[1] + r + 1.0)]]
+    taken = []
 
-    def crossed(x, y, half):
-        """Does the outline of a bottom-side part run through a name centred at (x, y)?"""
-        return any(u[0] < x + half and x - half < u[2] and min(abs(y - u[1]), abs(y - u[3])) < 1.3
-                   for u in under)
+    def name(key, text, spots, **style):
+        """Write a name at the first of the spots, (x, y, justify), where it is clear of what is drawn and of the
+        names before it; at the first of them all if there is none."""
+        def box(spot, gap=0.15):
+            h, v = spot[2].split()
+            x0, y0, x1, y1 = D.text_box(text, spot[0], spot[1], 1.27, h, v)
+            return x0 - gap, y0 - gap, x1 + gap, y1 + gap
+
+        def clear(spot):
+            b = box(spot)
+            return not any(crosses(line, box(spot, 0.6)) for line in edge) and \
+                not any(crosses(line, b) for line in drawn) and \
+                not any(b[0] < t[2] and t[0] < b[2] and b[1] < t[3] and t[1] < b[3] for t in taken)
+
+        spot = next((p for p in spots if clear(p)), spots[0])
+        taken.append(box(spot))
+        pg.text(key, text, spot[0], spot[1], 1.27, spot[2], **style)
 
     for f in parts:
         a, b = at(f.box[:2]), at(f.box[2:])
         half = D.text_width(f.ref) / 2
         fits = b[0] - a[0] > 2 * half + 1.0 and b[1] - a[1] > 2.2
-        name = labels.get(f.ref)                 # 'name', or ['on the drawing', 'in the table']
-        name, in_table = (name, '%s (%s)' % (name, f.value)) if isinstance(name, str) else \
-            (tuple(name) if name else (None, f.value))
-        if name:                                 # its name over the board's top edge, in line with the part
+        label = labels.get(f.ref)                # 'name', or ['on the drawing', 'in the table']
+        label, in_table = (label, '%s (%s)' % (label, f.value)) if isinstance(label, str) else \
+            (tuple(label) if label else (None, f.value))
+        cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        steps = [k * 0.5 for k in range(1, 200) if k * 0.5 < (b[1] - a[1]) / 2 - 1.0]
+        inside = [(cx, y, 'center center') for y in [cy, a[1] + 1.8, b[1] - 1.8]             # then from its middle
+                  + [cy + d for k in steps for d in (-k, k)]]                                 # up and down
+        over = [(cx, a[1] - 0.5, 'center bottom'), (cx, b[1] + 0.5, 'center top')]
+        if label:                                # its name over the board's top edge, in line with the part
             pg.rect('part:%s' % f.ref, a[0], a[1], b[0], b[1], 0.15, pale if f.side == 'bottom' else grey,
                     'dash' if f.side == 'bottom' else 'solid')
-            pg.text('part:%s:ref' % f.ref, name, (a[0] + b[0]) / 2, oy - 1.2, 1.27, 'center bottom', bold=True)
+            pg.text('part:%s:ref' % f.ref, label, (a[0] + b[0]) / 2, oy - 1.2, 1.27, 'center bottom', bold=True)
         elif f.side == 'bottom':                 # seen through the board: dashed, named in its corner
             pg.rect('part:%s' % f.ref, a[0], a[1], b[0], b[1], 0.15, pale, 'dash')
-            pg.text('part:%s:ref' % f.ref, f.ref + ' (bottom)', a[0] + 1.0, a[1] + 1.0, 1.27, 'left top',
-                    color=pale)
+            corners = [(a[0] + 1.0, a[1] + 1.0, 'left top'), (a[0] + 1.0, b[1] - 1.0, 'left bottom'),
+                       (b[0] - 1.0, a[1] + 1.0, 'right top'), (b[0] - 1.0, b[1] - 1.0, 'right bottom')]
+            name('part:%s:ref' % f.ref, f.ref + ' (bottom)', corners + inside + over, color=pale)
         else:
             pg.rect('part:%s' % f.ref, a[0], a[1], b[0], b[1], 0.15, grey)
-            if fits:
-                cx = (a[0] + b[0]) / 2
-                cy = next((y for y in ((a[1] + b[1]) / 2, a[1] + 1.8, b[1] - 1.8) if not crossed(cx, y, half)),
-                          (a[1] + b[1]) / 2)
-                pg.text('part:%s:ref' % f.ref, f.ref, cx, cy, 1.27, 'center center', color=grey)
-            else:
-                pg.text('part:%s:ref' % f.ref, f.ref, (a[0] + b[0]) / 2, a[1] - 0.5, 1.27, 'center bottom',
-                        color=grey)
+            name('part:%s:ref' % f.ref, f.ref, inside + over if fits else over, color=grey)
         rows.append([f.ref, in_table + (' (DNP)' if f.dnp else ''), f.side, '%.2f' % (f.x - bx0),
                      '%.2f' % (by1 - f.y)])
     hole_rows = []
@@ -1509,9 +1593,10 @@ def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
         pg.circle('hole:%s' % f.ref, c[0], c[1], r, 0.25, BLACK)
         pg.line('hole:%s:h' % f.ref, [(c[0] - r - 1.0, c[1]), (c[0] + r + 1.0, c[1])], 0.1, grey)
         pg.line('hole:%s:v' % f.ref, [(c[0], c[1] - r - 1.0), (c[0], c[1] + r + 1.0)], 0.1, grey)
-        above = c[1] - r - 1.2 - 1.6 > oy          # its name over the hole, between the hole and the board edge
-        pg.text('hole:%s:ref' % f.ref, f.ref, c[0] + r + 0.6, c[1] - r - 1.2 if above else c[1] + r + 1.2, 1.27,
-                'right bottom' if above else 'right top')
+        over = c[1] - r - 1.2 - 1.6 > oy           # its name over the hole, between the hole and the board edge
+        spots = [(c[0] + r + 0.6, c[1] - r - 1.2, 'right bottom'), (c[0] + r + 0.6, c[1] + r + 1.2, 'right top')]
+        spots += [(c[0] - r - 0.6, y, 'left' + how[5:]) for _, y, how in spots]
+        name('hole:%s:ref' % f.ref, f.ref, spots if over else [spots[1], spots[0], spots[3], spots[2]])
         hole_rows.append([f.ref, '%s, drill %.2f' % (f.value, f.drill), 'through', '%.2f' % (f.x - bx0),
                           '%.2f' % (by1 - f.y)])
     # the two overall dimensions
@@ -1546,14 +1631,68 @@ def outline_drawing(pg, board, extra, labels, x0, y0, x1, y1):
     return s, hole_rows + rows
 
 
+def stackup_table(pg, prj, board, x, y):
+    """The STACKUP heading, table and note at (x, y). Returns the height they take, with the gap under them. The rows
+    of a board with many layers are lower than the others', so that the note stays clear of the title block."""
+    pg.heading('stackup', x, y, 'STACKUP')
+    names = {'copper': 'copper', 'prepreg': 'prepreg', 'core': 'core'}
+    table = [['Layer', 'Type', 'Thickness (mm)', 'Material']]
+    total = 0.0
+    for layer, kind, thick, material in board.stackup:
+        if thick is None:
+            continue
+        total += thick
+        table.append([layer, names.get(kind, 'solder mask' if 'Mask' in kind else kind.lower()),
+                      ('%.4f' % thick).rstrip('0').rstrip('.'), material or '-'])
+    widths = (30.48, 30.48, 30.48, 30.48)
+    room = title_rect('A4')[1] - 1.0 - 1.27 - 1.27 - (y + 5.08)      # down to the note, its line and 1 mm
+    over = max(sum(pg.cells(widths, table)[1]) - room, 0.0)
+    row_h = max(int((3.81 - over / len(table)) * 100) / 100, 2.54) if over else 3.81
+    high = pg.table('stackup:table', x, y + 5.08, widths, table, row_h=row_h)
+    if high > room + 0.01:
+        prj.notes.append('mechanical: the stackup table and its note end %.1f mm in the title block' % (high - room))
+    pg.text('stackup:note', 'Total %s mm with the solder mask%s. Read from %s (Board Setup, Physical Stackup).'
+            % (('%.4f' % total).rstrip('0').rstrip('.'),
+               '; copper finish %s' % board.finish if board.finish else '', os.path.basename(prj.pcb)),
+            x, y + 5.08 + high + 1.27, 1.27, 'left top', color=D.SUBHEAD['color'])
+    return 5.08 + high + 1.27 + 2.54 + 5.08
+
+
 def mechanical(prj, content):
-    pg = Page(prj.scope(prj.path(COMPANIONS[1][2])))
+    pg = Page(prj.scope(prj.path(COMPANIONS[1][2])), prj.variables())
     board = prj.board
     lx0, ly0, lx1, ly1 = 20.32, 27.94, 149.86, 152.4
+    mark, labels = tuple(content.get('mark') or ()), content.get('labels') or {}
+    rx, y = 154.94, ly0                          # the right column: ordering notes, then the stackup
+    ordering = lines_of(content.get('ordering'))
+    if ordering:
+        y += pg.text_block('ordering', rx, y, 127.0, 'ORDERING NOTES', ordering) + 5.08
+    if board is not None and board.stackup:
+        y += stackup_table(pg, prj, board, rx, y)
+    # holes and connectors: under the stackup if they fit above the title block, else left of the title block,
+    # where the frame of the board outline may end as high as its drawing allows
+    n = len(board.holes()) + len(board.connectors(mark)) if board is not None and board.bbox else 0
+    widths, row_h = (11.43, 26.67, 12.7, 12.7, 12.7), 3.175
+    note = lines_of(content.get('positions')) if n else ''
+    wide = {rx: 127.0, lx0: sum(widths)}         # what the note under the table may take
+    under = {x: 1.27 + text_height(wrap(expand(note, pg.variables), w)) if note else 0.0 for x, w in wide.items()}
+    foot = {rx: title_rect('A4')[1] - 1.5, lx0: PAGE['A4'][1] - BORDER - 1.0}
+
+    def room(x, top):
+        """How many rows fit under the heading at (x, top)."""
+        return max(int((foot[x] - under[x] - (top + 3.81)) / row_h + 1e-6) - 1, 0)
+
+    tx = rx
+    if n > room(rx, y):
+        (_, _, above, below), _ = outline_room(board, labels)
+        drawn = (board.bbox[3] - board.bbox[1]) * outline_scale(board, labels, lx1 - lx0, ly1 - ly0 - 10.0)
+        wanted = foot[lx0] - under[lx0] - 3.81 - row_h * (n + 1) - 5.08       # the frame's end that lets all in
+        ends = min(ly1, D.snap(max(wanted - 0.635, ly0 + 10.0 + above + drawn + below + 0.635)))
+        if room(lx0, ends + 5.08) > room(rx, y):
+            tx, ly1 = lx0, ends
     rows = []
     if board is not None and board.bbox:
-        s, rows = outline_drawing(pg, board, tuple(content.get('mark') or ()), content.get('labels') or {},
-                                  lx0, ly0 + 10.0, lx1, ly1)
+        s, rows = outline_drawing(pg, board, mark, labels, lx0, ly0 + 10.0, lx1, ly1)
         pg.block('outline', lx0, ly0, lx1, ly1, 'BOARD OUTLINE',
                  '%s, top view, scale %s. Millimetres; in the table X is from the left edge, Y from the bottom '
                  'edge,\nto the footprint origin (pin 1 of a pin header, not its middle).'
@@ -1561,52 +1700,20 @@ def mechanical(prj, content):
     else:
         pg.block('outline', lx0, ly0, lx1, ly1, 'BOARD OUTLINE',
                  'No board outline yet: draw it on Edge.Cuts and run %s/frontpages.py again.' % TOOLS)
-    # the right column: ordering notes, then the stackup
-    rx, y = 154.94, ly0
-    ordering = lines_of(content.get('ordering'))
-    if ordering:
-        y += pg.text_block('ordering', rx, y, 127.0, 'ORDERING NOTES', ordering) + 5.08
-    if board is not None and board.stackup:
-        pg.heading('stackup', rx, y, 'STACKUP')
-        names = {'copper': 'copper', 'prepreg': 'prepreg', 'core': 'core'}
-        table = [['Layer', 'Type', 'Thickness (mm)', 'Material']]
-        total = 0.0
-        for layer, kind, thick, material in board.stackup:
-            if thick is None:
-                continue
-            total += thick
-            table.append([layer, names.get(kind, 'solder mask' if 'Mask' in kind else kind.lower()),
-                          ('%.4f' % thick).rstrip('0').rstrip('.'), material or '-'])
-        y += 5.08
-        y += pg.table('stackup:table', rx, y, (30.48, 30.48, 30.48, 30.48), table) + 1.27
-        pg.text('stackup:note', 'Total %s mm with the solder mask%s. Read from %s (Board Setup, Physical Stackup).'
-                % (('%.4f' % total).rstrip('0').rstrip('.'),
-                   '; copper finish %s' % board.finish if board.finish else '', os.path.basename(prj.pcb)),
-                rx, y, 1.27, 'left top', color=D.SUBHEAD['color'])
-        y += 2.54 + 5.08
-    # holes and connectors: under the stackup if they fit above the title block, else left of the title block
     if rows:
         table = [['Ref', 'Part', 'Side', 'X (mm)', 'Y (mm)']] + rows
-        widths, row_h = (11.43, 26.67, 12.7, 12.7, 12.7), 3.175
-        tb_top = PAGE['A4'][1] - 10.0 - TITLE_BLOCK[1]
-        room_right = int((tb_top - 1.5 - (y + 3.81)) / row_h) - 1
-        room_left = int((PAGE['A4'][1] - BORDER - 1.0 - (157.48 + 3.81)) / row_h) - 1
-        if len(rows) <= room_right or room_right >= room_left:
-            tx, ty, room = rx, y, room_right
-        else:
-            tx, ty, room = lx0, 157.48, room_left
-        if len(rows) > room:
+        ty = y if tx == rx else ly1 + 5.08
+        if len(rows) > room(tx, ty):
             prj.notes.append('mechanical: %d holes and connectors, %d fit the table; the rest are in the board file'
-                             % (len(rows), max(room, 0)))
-            table = table[:max(room, 0) + 1]
+                             % (len(rows), room(tx, ty)))
+            table = table[:room(tx, ty) + 1]
         pg.heading('positions', tx, ty, 'HOLES AND CONNECTORS')
         high = 0.0
         if len(table) > 1:
             high = pg.table('positions:table', tx, ty + 3.81, widths, table, wrap_cols=False, row_h=row_h)
-        note = lines_of(content.get('positions'))
         if note:
-            pg.box('positions:note', note, tx, ty + 3.81 + high + 1.27, 127.0 if tx == rx else sum(widths), 10.16,
-                   1.27, 'left top', 0.0, color=D.SUBHEAD['color'])
+            pg.box('positions:note', note, tx, ty + 3.81 + high + 1.27, wide[tx], 10.16, 1.27, 'left top', 0.0,
+                   color=D.SUBHEAD['color'])
     elif board is not None and board.bbox:
         pg.heading('positions', rx, y, 'HOLES AND CONNECTORS',
                    'The board has no mounting hole and no connector (J<n>) yet.')
@@ -1617,7 +1724,7 @@ def mechanical(prj, content):
 def revisions(prj, content, with_overview=False):
     """The items of the Revision History page. with_overview: the architecture drawing has the Architecture
     page to itself, so the OVERVIEW block stands here, under the table."""
-    pg = Page(prj.scope(prj.path(COMPANIONS[2][2])))
+    pg = Page(prj.scope(prj.path(COMPANIONS[2][2])), prj.variables())
     rows = content.get('revisions') or [['${REVISION}', 'First draft.', '${RELEASE_DATE}', '${FAB}']]
     for r in rows:
         assert len(r) == 4, 'a revision is [rev, changes, date, fab / status]: %r' % (r,)

@@ -324,7 +324,8 @@ Date, Revision, Sheet Path, Reviewer, Size and Sheet, with the logo in a box on 
 
 **An architecture drawing** is a block diagram generated from a description, a Python file in
 `hw/<board>/architecture/`: regions, blocks and lines placed in millimetres. `hw/tools/archdiagram.py` measures
-the text, draws arrowheads, labels and the legend in the net class colours, and checks the layout.
+the text, draws arrowheads, labels and the legend in the net class colours, and checks the layout. A net class that a
+board has added gets its line with `Diagram.line_class()`.
 `hw/tools/example_architecture.py` is a drawing to start from; its first lines say how. `frontpages.py` renders the
 description and embeds the picture again whenever it changes. That step turns the SVG into PNGs with headless Edge
 or Chrome, and the text is measured with Arial Narrow or Liberation Sans Narrow; nothing else needs either. The
@@ -474,8 +475,10 @@ back with a board rule in place, and checks that each profile finds exactly its 
 and shows `n/a` on the layer count it does not cover (`tests/check_fixture.py`). `tests/check_formats.py` checks that
 the template's files are in KiCad 9's format, that a new board is in the running KiCad's, and that a sheet drawn by
 `schdraw.py` is in its project's. `tests/check_boardgeom.py` compares what the Mechanical page reads from a board with
-KiCad 11's own figures. `tests/check_canary.py` checks that `fab.py check` tells a rules file that KiCad loaded from one
-it did not, on a board with more violations than KiCad reports.
+KiCad 11's own figures. `tests/check_pages.py` checks that this page stays clear of its title block on a board with
+twelve layers and fifteen holes and connectors, and that `schdraw.py` warns about an overlap where there is one and only
+there. `tests/check_canary.py` checks that `fab.py check` tells a rules file that KiCad loaded from one it did not, on a
+board with more violations than KiCad reports.
 
 ## Known gaps
 

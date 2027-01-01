@@ -45,7 +45,8 @@ description puts them and every line lists its corners. What the generator adds:
     Diagram.issues; the command line prints them and fails.
 
 Colours come from the schematic's net classes (LINES below; the project files hold the same values), so a
-line here and the wire on the schematic page have the same colour.
+line here and the wire on the schematic page have the same colour. A net class that a board has added gets its line
+with Diagram.line_class().
 """
 import importlib.util
 import os
@@ -271,9 +272,9 @@ class Block(Box):
 
 
 class Line(object):
-    def __init__(self, cls, pts):
+    def __init__(self, cls, pts, classes=LINES):
         self.cls, self.pts = cls, pts
-        self.colour, self.width, self.arrow = LINES[cls][:3]
+        self.colour, self.width, self.arrow = classes[cls][:3]
         self.labels, self.dots = [], []
         self.n = None
         self.dnp = self.air = self.off = False
@@ -301,12 +302,24 @@ class Diagram(object):
         self._legend = self._footnotes = None
         self.used = set()
         self.legend_text = dict(LEGEND_TEXT)
+        self.classes, self.line_order = dict(LINES), list(LINE_ORDER)      # line_class() adds to these
         self.line_text = dict((k, v[3]) for k, v in LINES.items())
         self.issues = []
         self._texts, self._areas = [], []     # filled while rendering, read by check()
         self._heads, self._dots = [], []      # arrowheads and junction dots, as boxes, for check()
 
     # ---- description API
+    def line_class(self, cls, colour, text, width=0.60, arrow='end'):
+        """A line class of this board's own, for a net class that the template lacks: line(cls, ...) then draws it.
+        colour: the class's colour in the project file, 'rgb(0, 100, 160)' or '#0064A0'. text: its line in the
+        legend."""
+        if colour.startswith('rgb('):
+            colour = '#%02X%02X%02X' % tuple(int(v) for v in colour[4:-1].split(','))
+        self.classes[cls] = (colour, width, arrow, text)
+        if cls not in self.line_order:
+            self.line_order.insert(self.line_order.index('cable'), cls)
+        self.line_text[cls] = text
+
     def region(self, x, y, w, h, title, tpos='tl'):
         """A functional region: a tinted, titled rectangle behind its blocks. tpos: tl, tr, bl or br."""
         box = Box(x, y, w, h)
@@ -392,7 +405,7 @@ class Diagram(object):
         for a, b in zip(pts, pts[1:]):
             if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6:
                 raise ValueError('%s line: %r to %r is not horizontal or vertical' % (cls, a, b))
-        ln = Line(cls, pts)
+        ln = Line(cls, pts, self.classes)
         if arrow:
             ln.arrow = arrow
         ln.dnp, ln.air, ln.off, ln.wig = dnp, air, off, wig
@@ -469,7 +482,7 @@ class Diagram(object):
         self._texts[-1]['box'] = (cx - r - 0.15, cy - r - 0.15, cx + r + 0.15, cy + r + 0.15)   # the circle
 
     def _rail_pill(self, out, x, y, w, h, text, cls, owner):
-        colour = LINES[cls][0]
+        colour = self.classes[cls][0]
         out.append('<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="0.3"/>'
                    % (_n(x), _n(y), _n(w), _n(h), _n(h / 2.0), RAIL_TINT.get(cls, '#F2F2F2'), colour))
         self._t(out, x + w / 2.0, y + h / 2.0 + 0.36 * FS, text, FS, 'b', colour, 'middle', owner=owner)
@@ -730,7 +743,7 @@ class Diagram(object):
         """Draw the sample for one legend entry in a 9 x 4 mm cell whose left middle is (x, y)."""
         if key.startswith('line:'):
             cls = key[5:]
-            colour, w, arrow = LINES[cls][:3]
+            colour, w, arrow = self.classes[cls][:3]
             x1 = x + 9.0
             al, ah = 1.5 + 1.8 * w, 0.55 + 0.85 * w
             s0 = x + (al * 0.85 if arrow == 'both' else 0)
@@ -800,7 +813,7 @@ class Diagram(object):
 
     def _draw_legend(self, out):
         x, y, w, title, max_y, cols, gap = self._legend
-        keys = ['line:' + c for c in LINE_ORDER if 'line:' + c in self.used]
+        keys = ['line:' + c for c in self.line_order if 'line:' + c in self.used]
         keys += [k for k in LEGEND_ORDER if k in self.used]
         colw = (w - gap * (cols - 1)) / float(cols)
         entries = []
