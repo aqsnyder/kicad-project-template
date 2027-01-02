@@ -193,6 +193,20 @@ jobs:
           done
           exit $status
 
+      - name: Review page, and the answer to "may it be ordered?"
+        if: always()
+        working-directory: ${{ env.DEMO }}
+        run: |
+          # As in the hardware workflow. The new board has no errors, so the answer must be yes.
+          kicad-review build hw/demo-board -o "$OUT/review/demo-board_review.html"
+          kicad-review check hw/demo-board --out "$OUT/review/demo-board" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "${PIPESTATUS[0]}" = 0
+          # Without one of its sheets there must be no answer (exit code 2), whatever KiCad finds on the others.
+          cp -r hw/demo-board "$RUNNER_TEMP/one-sheet-less"
+          rm "$RUNNER_TEMP/one-sheet-less/mechanical.kicad_sch"
+          rc=0; kicad-review check "$RUNNER_TEMP/one-sheet-less" --no-record > "$RUNNER_TEMP/less.txt" || rc=$?
+          [ "$rc" = 2 ] && grep mechanical.kicad_sch "$RUNNER_TEMP/less.txt"
+
       - name: Fab package
         if: always()
         working-directory: ${{ env.DEMO }}

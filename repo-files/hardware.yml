@@ -1,8 +1,8 @@
 # KiCad checks for the boards in hw/<board>/ and the part library in hw/lib/.
 # From aqsnyder/kicad-project-template.
 #   every push or pull request touching hw/: library model paths, ERC and DRC with each board's fab rules,
-#     a warning if a board's fab settings drift from hw/fabs, and a table of which fabs can make each board
-#     (in the run summary)
+#     a warning if a board's fab settings drift from hw/fabs, a table of which fabs can make each board
+#     (in the run summary), and a review page of every board, as an artifact named review
 #   every hw-v* tag (hw-v0.1, hw-v1.0-rc1, ...): also the fab package of every board (kicad-macrofab-bom +
 #     kicad-fab-export), as an artifact named fab-<tag>
 name: hardware
@@ -59,6 +59,10 @@ jobs:
           apt-get update
           apt-get install --yes --no-install-recommends git python3-venv python3-pip ca-certificates
           kicad-cli version
+          # KiCad was never started here, so it does not know its own libraries yet and would warn of every part
+          settings=~/.config/kicad/$(kicad-cli version | cut -d. -f1).0
+          mkdir -p "$settings"
+          cp /usr/share/kicad/template/*-lib-table "$settings"
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # kicad-fab-export reads the commit with git archive
@@ -98,6 +102,30 @@ jobs:
           # Fails when KiCad could not load a board's rules (KiCad 9 and 10 give no message of their own).
           set -o pipefail
           python3 hw/fab.py check --all --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Review pages (kicad-review)
+        if: always()
+        run: |
+          # For every board one HTML page with its sheets, its layers, its 3D view and all findings, and an answer to
+          # "may it be ordered?". A no is only a warning here, because a board that is still being drawn has findings.
+          # To make it an error, put status=1 in place of the echo.
+          shopt -s nullglob
+          set -o pipefail
+          status=0
+          for pro in hw/*/*.kicad_pro; do
+            name=$(basename "$pro" .kicad_pro)
+            echo "::group::$pro"
+            kicad-review build "$pro" -o "review/${name}_review.html" || status=1
+            kicad-review check "$pro" --out "review/$name" | tee -a "$GITHUB_STEP_SUMMARY" || \
+              echo "::warning::$name is not ready to be ordered (kicad-review, see the run summary)"
+            echo "::endgroup::"
+          done
+          exit $status
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: review
+          path: review/
+          if-no-files-found: ignore
       - name: Fab packages
         if: startsWith(github.ref, 'refs/tags/')
         run: |
