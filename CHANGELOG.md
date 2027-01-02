@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A review page for every board, and an answer to "may it be ordered?"** The tool list pins
+  [kicad-review](https://github.com/aqsnyder/kicad-review) 0.2.0. The hardware workflow builds the page of every board
+  and runs the check on every push, puts the answer into the run summary and keeps both as an artifact named `review`.
+  A board that does not pass is a warning, not an error. `.gitignore` leaves the pages out.
 - **KiCad 9, 10 and 11.** The template, its scripts and both workflows now work with all three, tested with 9.0.9,
   10.0.9 and 11.0.0 RC1. The self-test runs its KiCad job in each version's image.
   - **The starter board is in KiCad 9's file format,** so KiCad 9 opens it too. `new-board` upgrades the new board to

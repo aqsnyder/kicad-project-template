@@ -1,12 +1,13 @@
 # kicad-project-template
 
 **A starting point for KiCad boards built with
-[kicad-part-importer](https://github.com/aqsnyder/kicad-part-importer) and
+[kicad-part-importer](https://github.com/aqsnyder/kicad-part-importer),
+[kicad-review](https://github.com/aqsnyder/kicad-review) and
 [kicad-fab-package](https://github.com/aqsnyder/kicad-fab-package).** It works with KiCad 9, 10 and 11 (tested with
 9.0.9, 10.0.9 and 11.0.0 RC1).
 
 It is unbranded on purpose. Each project copies it once and brands its own copy; nothing links the
-projects together afterwards. The parts that must stay the same everywhere live in the two tools, which every
+projects together afterwards. The parts that must stay the same everywhere live in the three tools, which every
 repository pins to a release.
 
 - [What is in it](#what-is-in-it)
@@ -18,6 +19,7 @@ repository pins to a release.
 - [Front pages](#front-pages)
 - [Fabs](#fabs)
 - [Parts](#parts)
+- [Review](#review)
 - [Fab packages](#fab-packages)
 - [CI](#ci)
 - [Known gaps](#known-gaps)
@@ -32,7 +34,7 @@ repository pins to a release.
 | `repo-files/` | Repository-level files: `fab.py`, `theme.py`, the front-page scripts in `tools/`, `kicad-fab.toml`, pinned tool requirements, the `hardware` workflow, a `.gitignore` block |
 | `scripts/kicad_template.py` | `init-repo` and `new-board`, so a person or an agent can do the setup from a terminal |
 | `tests/` | The self-test's fab fixture: 2- and 4-layer boards with known violations, and what each fab must find. Also the checks of the net classes, of the file formats, of the board file reader and of how `fab.py` tells that KiCad loaded a rules file |
-| `.github/workflows/self-test.yml` | Builds demo repositories from the template and runs KiCad 9, 10 and 11, both tools and `fab.py` on them |
+| `.github/workflows/self-test.yml` | Builds demo repositories from the template and runs KiCad 9, 10 and 11, the three tools and `fab.py` on them |
 
 What the starter board is set up with:
 
@@ -75,9 +77,9 @@ The layout it sets up:
 
 ```text
 kicad-fab.toml                     kicad-fab-package settings
-.github/workflows/hardware.yml     library check, ERC, DRC and the fab check on every push; fab packages on hw-v* tags
+.github/workflows/hardware.yml     library check, ERC, DRC, the fab check and a review page on every push; fab packages on hw-v* tags
 hw/
-  requirements-tools.txt           both tools, pinned to a release
+  requirements-tools.txt           the three tools, pinned to a release
   drawing-sheet.kicad_wks          the repository's drawing sheet: brand it once
   fab.py                           switches a board's fab, and checks which fabs can make it
   fabs/                            fab profiles, one .kicad_dru file per fab
@@ -424,6 +426,25 @@ Model paths come out as `${KIPRJMOD}/../lib/3d_models/<file>`, which resolves fr
 `init-repo` puts a `.gitkeep` in each empty category folder, because git does not keep empty folders and KiCad
 expects every listed `.pretty` folder to exist.
 
+## Review
+
+[kicad-review](https://github.com/aqsnyder/kicad-review) puts a board's sheets, its layers, its 3D view and everything
+that was found in it on one HTML page, and says whether the board may be ordered:
+
+```bash
+kicad-review build hw/main-board --open     # the page: hw/main-board/main-board_review.html
+kicad-review check hw/main-board            # the answer, written down in hw/main-board/main-board.review/
+```
+
+The page opens in any browser, also on a machine without KiCad. Work through the findings there. What may stay is signed
+off with a name and a reason; **Save** writes that to the file `main-board.review.toml`, which goes beside the board,
+and the next page and the next check know it. Commit that file and the record in
+`main-board.review/`; the page itself is made again at any time, and `.gitignore` leaves it out. `kicad-review guide`
+says more, for a person or an agent.
+
+The `hardware` workflow makes the page and the answer for every board and attaches them to the run as `review`. A board
+that does not pass is a warning there, not an error.
+
 ## Fab packages
 
 Each board has its own folder, so name it with `--project-dir`:
@@ -459,11 +480,12 @@ has no order files for, `auto` stops with an error, so leave it out there.
 - **library**: `kicad-part-importer --check-3d` on `hw/lib`. No KiCad needed.
 - **boards**: runs in KiCad's official Docker image (`kicad/kicad:10.0-full`; the comment there says which tag is for
   KiCad 9 or 11), then ERC and DRC (with schematic parity) on every `hw/*/` project, each with its own fab's rules.
-  Errors fail the run; warnings are printed. Then `fab.py verify` (a warning on drift) and `fab.py check` (the table
-  of fabs, in the run summary). On a `hw-v*` tag, also the fab package of every board, uploaded as an artifact. A
-  board whose package fails does not stop the others: the step fails at the end, and the packages that were made are
-  still uploaded. The job runs as root while the checkout belongs to the runner user, so it marks the checkout as a
-  git `safe.directory`; without that, git refuses the checkout and both fab tools fail.
+  Errors fail the run; warnings are printed. Then `fab.py verify` (a warning on drift), `fab.py check` (the table
+  of fabs, in the run summary) and the [review page](#review) of every board, uploaded as an artifact. On a `hw-v*`
+  tag, also the fab package of every board, uploaded as another. A board whose package fails does not stop the others:
+  the step fails at the end, and the packages that were made are still uploaded. The job runs as root while the
+  checkout belongs to the runner user, so it marks the checkout as a git `safe.directory`; without that, git refuses
+  the checkout and both fab tools fail.
 
 `self-test.yml` (this repository) runs everything that needs KiCad three times: in KiCad's images for 9.0, 10.0 and
 11.0.0 RC1. It makes a demo repository with `init-repo` and `new-board`, then runs the library check, ERC, DRC,
